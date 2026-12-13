@@ -1,0 +1,4 @@
+models/
+ket_qua/
+__pycache__/
+*.pyc

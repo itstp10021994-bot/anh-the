@@ -1,0 +1,7 @@
+rembg>=2.0.50
+onnxruntime
+mediapipe>=0.10.14
+opencv-python-headless
+numpy
+pillow
+# pillow-heif   # bỏ comment nếu cần đọc ảnh HEIC từ iPhone
