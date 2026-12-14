@@ -35,7 +35,12 @@ jobs:
           from huggingface_hub import HfApi
           api = HfApi(token=os.environ["HF_TOKEN"])
           repo = os.environ["HF_SPACE"].strip()
-          api.create_repo(repo, repo_type="space", space_sdk="gradio", exist_ok=True)
+          if not api.repo_exists(repo, repo_type="space"):
+              try:
+                  api.create_repo(repo, repo_type="space", space_sdk="gradio", exist_ok=True)
+              except Exception as e:
+                  raise SystemExit("Không tạo được Space (" + str(e)[:200] + "). Hãy xác minh email Hugging Face, "
+                                   "rồi tạo Space thủ công ở https://huggingface.co/new-space (tên anh-the, SDK Gradio) và chạy lại.")
           api.upload_folder(repo_id=repo, repo_type="space", folder_path="build",
                             commit_message="Sync from GitHub")
           print("Đã đẩy lên https://huggingface.co/spaces/" + repo)
