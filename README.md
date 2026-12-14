@@ -83,3 +83,15 @@ Dòng lệnh (bản Python đã có làm đẹp da, 600 DPI, giữ độ nét nh
 ```bash
 python anh_the.py anh_goc/ -o ket_qua/ -s 3x4 4x6 --dpi 600 --beauty 40
 ```
+
+## Bản Kaggle Notebook (miễn phí, chạy nền, không cần mở trang)
+
+Tệp `kaggle/anh_the_kaggle.ipynb`:
+
+1. Tải ảnh lên Kaggle thành **Dataset → Private**. Có thể tải một tệp `.zip`.
+2. Kaggle → **Create → New Notebook → File → Import Notebook**, chọn tệp `.ipynb` này.
+3. **Add Input** → chọn dataset ảnh. Ở Settings bật **Internet on** (tài khoản cần xác minh số điện thoại).
+4. **Save Version → Save & Run All (Commit)**. Sau đó có thể đóng trang.
+5. Khi xong, tải `anh_the.zip` ở tab **Output**. Trong đó có `bao_cao.csv` ghi lỗi và cảnh báo từng ảnh.
+
+Notebook tự tải `anh_the.py` mới nhất từ repo này.
