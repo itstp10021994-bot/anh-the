@@ -68,5 +68,5 @@ Tuỳ chọn chính:
 ## Bản web (cho người dùng không cài Python)
 
 Thư mục `web/` là bản chạy hoàn toàn trên trình duyệt (MediaPipe Face Landmarker + Selfie Multiclass
-để tách nền), ảnh không rời máy người dùng. Model được lưu dạng base64 (`*.b64.txt`) để máy chủ
+để tách nền), ảnh không rời máy người dùng. Bản claude.ai dùng model dạng base64 (`*.b64.txt`, tạo bằng `base64 -w0 file > file.b64.txt`, không commit) vì máy chủ
 artifact phục vụ được. Cần trình duyệt có WebGL (Chrome, Edge, Safari, Firefox bản mới).

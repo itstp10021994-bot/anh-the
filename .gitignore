@@ -2,3 +2,4 @@
 ket_qua/
 __pycache__/
 *.pyc
+web/models/*.b64.txt
