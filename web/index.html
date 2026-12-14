@@ -157,10 +157,19 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 $('#sizes').innerHTML = SPECS.map(s => `<label class="chip"><input type="checkbox" value="${s.id}" ${s.on?'checked':''}>${s.label||s.id}</label>`).join('');
 $('#bgs').innerHTML = BGS.map((b,i) => `<label class="chip"><input type="radio" name="bg" value="${b.id}" ${i?'':'checked'}><span class="sw" style="background:rgb(${b.c})"></span>${b.name}</label>`).join('');
 
-const st = (t, p) => { $('#stTxt').textContent = t; $('#bar').style.display = p==null ? 'none' : ''; if (p!=null) $('#bar i').style.width = (p*100).toFixed(0)+'%'; };
+const st = (t, p) => { $('#stTxt').textContent = t; if (!ready) document.querySelectorAll('.cst').forEach(e => e.textContent = t); $('#bar').style.display = p==null ? 'none' : ''; if (p!=null) $('#bar i').style.width = (p*100).toFixed(0)+'%'; };
 
 // ---------- tải model (có tiến độ) ----------
 // Model lưu dạng base64 (.txt) để máy chủ phục vụ được
+// Ưu tiên file nhị phân gốc (GitHub Pages), không có thì dùng bản base64 (claude.ai)
+async function fetchModel(rawUrl, b64Url, onp) {
+  try {
+    const r = await fetch(rawUrl);
+    const ct = r.headers.get('Content-Type') || '';
+    if (r.ok && !/text\/html/.test(ct)) return await readBody(r, onp);
+  } catch {}
+  return fetchB64(b64Url, onp);
+}
 async function fetchB64(url, onp) {
   const raw = await fetchBytes(url, onp);
   const bin = atob(new TextDecoder().decode(raw));
@@ -170,34 +179,42 @@ async function fetchB64(url, onp) {
 }
 async function fetchBytes(url, onp) {
   const r = await fetch(url);
-  if (!r.ok) throw new Error('Không tải được ' + url);
+  if (!r.ok) throw new Error('Không tải được ' + url.split('/').pop() + ' (lỗi ' + r.status + ')');
+  return readBody(r, onp);
+}
+async function readBody(r, onp) {
   const total = +r.headers.get('Content-Length') || 0;
   const rd = r.body.getReader(); const parts = []; let got = 0;
   for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); got += value.length; onp(got, total); }
   const out = new Uint8Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
   return out;
 }
-const SIZES = {wasm: 9574032, face: 5011464, seg: 21829116};
-const TOTAL = SIZES.wasm + SIZES.face + SIZES.seg;
-const loaded = {wasm:0, face:0, seg:0};
-const prog = k => (g) => { loaded[k] = g; const sum = loaded.wasm+loaded.face+loaded.seg; st(`Đang tải bộ nhận diện… ${(sum/1048576).toFixed(1)} / ${(TOTAL/1048576).toFixed(0)} MB`, sum/TOTAL); };
+const loaded = {wasm:0, face:0, seg:0}, sizes = {wasm: 9574032, face: 3758596, seg: 16371837};
+const prog = k => (g, t) => { if (initError) return;
+  loaded[k] = g; if (t > sizes[k]) sizes[k] = t; if (g > sizes[k]) sizes[k] = g;
+  const sum = loaded.wasm+loaded.face+loaded.seg, tot = sizes.wasm+sizes.face+sizes.seg;
+  st(`Đang tải bộ nhận diện (chỉ lần đầu)… ${(sum/1048576).toFixed(1)} / ${(tot/1048576).toFixed(0)} MB`, sum/tot);
+};
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' quá lâu không phản hồi')), ms))]);
 
-let face, seg, ready = false;
+let face, seg, ready = false, initError = null;
 const queue = [];
 async function init() {
   const base = new URL('.', document.baseURI).href;
   const [wasmBin, faceBuf, segBuf] = await Promise.all([
     fetchBytes(base + 'wasm/vision_wasm_internal.wasm', prog('wasm')),
-    fetchB64(base + 'models/face_landmarker.b64.txt', prog('face')),
-    fetchB64(base + 'models/selfie_multiclass.b64.txt', prog('seg')),
+    fetchModel(base + 'models/face_landmarker.task', base + 'models/face_landmarker.b64.txt', prog('face')),
+    fetchModel(base + 'models/selfie_multiclass_256x256.tflite', base + 'models/selfie_multiclass.b64.txt', prog('seg')),
   ]);
   st('Đang khởi động…', 1);
   const wasmUrl = URL.createObjectURL(new Blob([wasmBin], {type:'application/wasm'}));
   const fileset = {wasmLoaderPath: base + 'wasm/vision_wasm_internal.js', wasmBinaryPath: wasmUrl};
   // CPU: ổn định trên mọi máy (GPU qua WebGL chậm hơn ở nhiều máy yếu/không có card đồ hoạ)
   const make = (T, buf, o) => T.createFromOptions(fileset, {...o, baseOptions:{modelAssetBuffer: buf, delegate:'CPU'}});
-  face = await make(FaceLandmarker, faceBuf, {runningMode:'IMAGE', numFaces:3, minFaceDetectionConfidence:.4});
-  seg = await make(ImageSegmenter, segBuf, {runningMode:'IMAGE', outputConfidenceMasks:true, outputCategoryMask:false});
+  st('Đang khởi động bộ nhận diện khuôn mặt…', 1);
+  face = await withTimeout(make(FaceLandmarker, faceBuf, {runningMode:'IMAGE', numFaces:3, minFaceDetectionConfidence:.4}), 90000, 'Khởi động nhận diện khuôn mặt');
+  st('Đang khởi động bộ tách nền…', 1);
+  seg = await withTimeout(make(ImageSegmenter, segBuf, {runningMode:'IMAGE', outputConfidenceMasks:true, outputCategoryMask:false}), 90000, 'Khởi động tách nền');
   ready = true;
   st('Sẵn sàng. Chọn hoặc thả ảnh vào khung trên.', null);
   pump();
@@ -406,13 +423,18 @@ function addFiles(files) {
     if (!f.type.startsWith('image/')) continue;
     const it = {id: ++uid, file:f, name: f.name.replace(/\.[^.]+$/, ''), adj:{zoom:0, dx:0, dy:0}, outs:[], urls:[]};
     const el = document.createElement('article'); el.className = 'card'; el.id = 'c'+it.id;
-    el.innerHTML = `<div class="top"><h3>${esc(f.name)}</h3><div class="spin" aria-label="Đang xử lý"></div></div>`;
+    el.innerHTML = `<div class="top"><h3>${esc(f.name)}</h3><div class="spin" aria-label="Đang xử lý"></div></div><p class="small cst" style="padding:12px 16px">${ready ? 'Đang chờ xử lý…' : esc($('#stTxt').textContent)}</p>`;
     $('#list').prepend(el); it.el = el; items.push(it); queue.push(it);
+    if (initError) failCard(it, initError);
   }
   $('#toolbar').classList.toggle('on', items.length > 0);
   pump();
 }
 
+function failCard(it, msg) {
+  const i = queue.indexOf(it); if (i >= 0) queue.splice(i, 1);
+  it.el.innerHTML = `<div class="top"><h3>${esc(it.file.name)}</h3></div><p class="err">${esc(msg)}</p>`;
+}
 let busy = false;
 async function pump() {
   if (!ready || busy || !queue.length) return;
@@ -422,7 +444,8 @@ async function pump() {
     const done = items.length - queue.length;
     st(`Đang xử lý ${done}/${items.length}: ${it.file.name}`, (done-1)/items.length);
     await new Promise(r => setTimeout(r, 30));
-    try { it.a = await analyse(it.file); await draw(it); }
+    const cs = it.el.querySelector('.cst'); if (cs) cs.textContent = 'Đang xử lý…';
+    try { it.a = await withTimeout(analyse(it.file), 120000, 'Xử lý ảnh'); await draw(it); }
     catch (e) { it.el.innerHTML = `<div class="top"><h3>${esc(it.file.name)}</h3></div><p class="err">${esc(e.message||e)}</p>`; }
   }
   st(`Xong ${items.filter(i=>i.a).length}/${items.length} ảnh.`, null);
@@ -524,9 +547,14 @@ if (standalone) showSave();
 
 init().catch(e => {
   const m = String(e.message||e);
-  st(/webgl|GpuService/i.test(m)
-    ? 'Trình duyệt này đang tắt WebGL nên không tách nền được. Hãy bật "Tăng tốc phần cứng" trong cài đặt trình duyệt, hoặc mở bằng Chrome/Edge/Safari mới.'
-    : 'Lỗi khởi động: ' + m.split('\n')[0], null);
+  initError = /webgl|GpuService/i.test(m)
+    ? 'Trình duyệt này đang tắt WebGL nên không tách nền được. Hãy bật "Tăng tốc phần cứng" trong cài đặt trình duyệt, hoặc mở bằng Chrome/Edge/Safari bản mới.'
+    : /memory|Out of|allocation/i.test(m)
+    ? 'Máy không đủ bộ nhớ để chạy bộ nhận diện. Hãy đóng bớt tab/ứng dụng rồi tải lại trang, hoặc dùng máy tính.'
+    : 'Lỗi khởi động: ' + m.split('\n')[0] + '. Hãy tải lại trang.';
+  st(initError, null);
+  [...queue].forEach(it => failCard(it, initError));
 });
+window.addEventListener('unhandledrejection', e => { if (!ready && !initError) st('Lỗi: ' + (e.reason?.message || e.reason), null); });
 </script>
 </body>
