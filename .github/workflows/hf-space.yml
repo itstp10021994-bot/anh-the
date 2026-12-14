@@ -1,0 +1,42 @@
+name: Deploy app to Hugging Face Spaces
+
+on:
+  push:
+    branches: [claude/sharp-fermat-nbzkqi, main]
+    paths: ["anh_the.py", "hf-space/**", ".github/workflows/hf-space.yml"]
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_SPACE: ${{ vars.HF_SPACE }}
+    steps:
+      - name: Check settings
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE" ]; then
+            echo "::warning::Chưa cài secret HF_TOKEN hoặc biến HF_SPACE (vd: ten-ban/anh-the). Bỏ qua deploy."
+            echo "SKIP=1" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+        if: env.SKIP != '1'
+      - uses: actions/setup-python@v5
+        if: env.SKIP != '1'
+        with:
+          python-version: "3.12"
+      - name: Upload to Space
+        if: env.SKIP != '1'
+        run: |
+          pip install -q huggingface_hub
+          mkdir -p build && cp hf-space/* build/ && cp anh_the.py build/
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          repo = os.environ["HF_SPACE"].strip()
+          api.create_repo(repo, repo_type="space", space_sdk="gradio", exist_ok=True)
+          api.upload_folder(repo_id=repo, repo_type="space", folder_path="build",
+                            commit_message="Sync from GitHub")
+          print("Đã đẩy lên https://huggingface.co/spaces/" + repo)
+          PY

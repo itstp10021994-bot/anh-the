@@ -70,3 +70,16 @@ Tuỳ chọn chính:
 Thư mục `web/` là bản chạy hoàn toàn trên trình duyệt (MediaPipe Face Landmarker + Selfie Multiclass
 để tách nền), ảnh không rời máy người dùng. Bản claude.ai dùng model dạng base64 (`*.b64.txt`, tạo bằng `base64 -w0 file > file.b64.txt`, không commit) vì máy chủ
 artifact phục vụ được. Cần trình duyệt có WebGL (Chrome, Edge, Safari, Firefox bản mới).
+
+## Bản Hugging Face Spaces (app Gradio)
+
+Thư mục `hf-space/` là app Gradio (dùng `anh_the.py`): tải lên nhiều ảnh hoặc một tệp .zip, nhận về
+.zip ảnh thẻ + `bao_cao.csv`. Workflow `.github/workflows/hf-space.yml` tự đẩy lên Space mỗi khi
+`anh_the.py` hoặc `hf-space/` thay đổi, khi repo có secret `HF_TOKEN` (token Write) và biến
+`HF_SPACE` (vd `ten-ban/anh-the`).
+
+Dòng lệnh (bản Python đã có làm đẹp da, 600 DPI, giữ độ nét như bản web):
+
+```bash
+python anh_the.py anh_goc/ -o ket_qua/ -s 3x4 4x6 --dpi 600 --beauty 40
+```

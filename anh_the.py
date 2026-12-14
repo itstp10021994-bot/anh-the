@@ -1,53 +1,51 @@
 #!/usr/bin/env python3
 """
-anh_the.py - Tạo ảnh thẻ hàng loạt: tách nền, ghép nền trắng, căn mặt/vai và
-cắt đúng kích thước (3x4, 4x6, ...).
+anh_the.py - Tạo ảnh thẻ hàng loạt: tách nền, ghép nền trắng, căn mặt/vai,
+cắt đúng kích thước (3x4, 4x6, ...), giữ độ nét, làm đẹp da.
 
-Quy trình cho mỗi ảnh:
-  1. Tách nền người bằng rembg (U2Net human segmentation).
-  2. Nhận diện khuôn mặt (MediaPipe Face Landmarker, 478 điểm) để lấy
-     cằm, mắt, tâm mặt; tính góc nghiêng đầu để xoay thẳng.
-  3. Xác định đỉnh đầu (kể cả tóc) từ mặt nạ tách nền.
-  4. Nhận diện vai (MediaPipe Pose Landmarker) để kiểm tra ảnh có đủ vai.
-  5. Tính khung cắt sao cho chiều cao đầu (đỉnh tóc -> cằm) chiếm đúng tỉ lệ
-     của ảnh, mặt nằm giữa, chừa khoảng trống phía trên đầu theo chuẩn.
-  6. Ghép nền trắng, xuất JPEG 300 DPI đúng kích thước pixel.
+Dùng được 2 cách:
+  * Dòng lệnh:  python anh_the.py anh_goc/ -o ket_qua/ -s 3x4 4x6
+  * Thư viện:   from anh_the import Processor, Options  (app Hugging Face dùng cách này)
 
-Ví dụ:
-  python anh_the.py anh_goc/ -o ket_qua/ -s 3x4 4x6
-  python anh_the.py anh.jpg -s 4x6 --sheet --debug
+Quy trình mỗi ảnh (giống bản web):
+  1. Nhận diện khuôn mặt (MediaPipe Face Landmarker 478 điểm): cằm, mắt, tâm mặt, góc nghiêng.
+  2. Cắt vùng đầu-vai đã xoay thẳng ở độ phân giải gốc (không phóng to).
+  3. Tách nền vùng đó (rembg U2Net người, hoặc MediaPipe), tìm đỉnh tóc, vai.
+  4. Tìm vùng da (MediaPipe Selfie Multiclass), chừa mắt/lông mày/môi.
+  5. Cắt + đổi cỡ MỘT lần bằng bộ lọc chất lượng cao, ghép nền, làm đẹp da,
+     tăng nét nhẹ, xuất JPEG 300/600 DPI.
 """
 from __future__ import annotations
 
 import argparse
+import io
 import math
 import os
 import sys
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-import cv2
-import numpy as np
-from PIL import Image, ImageOps
-
-# Giảm log rườm rà của MediaPipe/TFLite
 os.environ.setdefault("GLOG_minloglevel", "2")
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+from PIL import Image, ImageOps  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
-MODEL_DIR = HERE / "models"
+MODEL_DIR = Path(os.environ.get("ANH_THE_MODELS", HERE / "models"))
+MP_BASE = "https://storage.googleapis.com/mediapipe-models/"
 MODEL_URLS = {
-    "face_landmarker.task": "https://storage.googleapis.com/mediapipe-models/"
-    "face_landmarker/face_landmarker/float16/latest/face_landmarker.task",
-    "pose_landmarker_lite.task": "https://storage.googleapis.com/mediapipe-models/"
-    "pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task",
+    "face_landmarker.task": MP_BASE + "face_landmarker/face_landmarker/float16/latest/face_landmarker.task",
+    "selfie_multiclass_256x256.tflite": MP_BASE
+    + "image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite",
 }
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".heic"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif"}
 
 
 # --------------------------------------------------------------------------- #
-# Kích thước & chuẩn bố cục
+# Kích thước & tuỳ chọn
 # --------------------------------------------------------------------------- #
 @dataclass
 class PhotoSpec:
@@ -58,18 +56,28 @@ class PhotoSpec:
     top_ratio: float  # khoảng trống trên đỉnh đầu / chiều cao ảnh
 
     def size_px(self, dpi: int) -> tuple[int, int]:
-        return (round(self.width_mm / 25.4 * dpi), round(self.height_mm / 25.4 * dpi))
+        return round(self.width_mm / 25.4 * dpi), round(self.height_mm / 25.4 * dpi)
 
 
-# Tỉ lệ mặc định theo thông lệ ảnh thẻ Việt Nam (ảnh có vai, đầu ~55-60% ảnh).
-# Hộ chiếu 3.5x4.5 theo ICAO: đầu 32-36 mm / 45 mm (~75%).
 SPECS = {
     "2x3": PhotoSpec("2x3", 20, 30, 0.58, 0.09),
     "3x4": PhotoSpec("3x4", 30, 40, 0.58, 0.09),
     "4x6": PhotoSpec("4x6", 40, 60, 0.55, 0.10),
     "3.5x4.5": PhotoSpec("3.5x4.5", 35, 45, 0.74, 0.07),
-    "5x5": PhotoSpec("5x5", 50.8, 50.8, 0.60, 0.10),  # visa Mỹ 2x2 inch
+    "5x5": PhotoSpec("5x5", 50.8, 50.8, 0.60, 0.10),
 }
+
+
+@dataclass
+class Options:
+    sizes: list[str] = field(default_factory=lambda: ["3x4", "4x6"])
+    dpi: int = 600
+    bg: tuple[int, int, int] = (255, 255, 255)
+    head_adj: int = 0  # -10..10, mỗi bước 2% cỡ đầu
+    beauty: int = 40  # 0..100
+    sharpen: bool = True
+    straighten: bool = True
+    sheet: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -86,11 +94,16 @@ def ensure_model(name: str) -> Path:
     return path
 
 
+# Chỉ số landmark MediaPipe Face Mesh
+LM_CHIN, LM_FOREHEAD, LM_FACE_L, LM_FACE_R = 152, 10, 234, 454
+LM_EYE_L = [33, 133, 159, 145]
+LM_EYE_R = [362, 263, 386, 374]
+
+
 class Detectors:
-    def __init__(self, rembg_model: str):
+    def __init__(self, bg_model: str = "u2net_human_seg"):
         import mediapipe as mp
         from mediapipe.tasks.python import BaseOptions, vision
-        from rembg import new_session
 
         self.mp = mp
         self.face = vision.FaceLandmarker.create_from_options(
@@ -100,288 +113,366 @@ class Detectors:
                 min_face_detection_confidence=0.4,
             )
         )
-        self.pose = vision.PoseLandmarker.create_from_options(
-            vision.PoseLandmarkerOptions(
+        self.seg = vision.ImageSegmenter.create_from_options(
+            vision.ImageSegmenterOptions(
                 base_options=BaseOptions(
-                    model_asset_path=str(ensure_model("pose_landmarker_lite.task"))
+                    model_asset_path=str(ensure_model("selfie_multiclass_256x256.tflite"))
                 ),
-                num_poses=1,
+                output_confidence_masks=True,
+                output_category_mask=False,
             )
         )
-        self.rembg_session = new_session(rembg_model)
+        conn = vision.FaceLandmarksConnections
+        self.features = [
+            sorted({i for c in group for i in (c.start, c.end)})
+            for group in (
+                conn.FACE_LANDMARKS_LEFT_EYE, conn.FACE_LANDMARKS_RIGHT_EYE,
+                conn.FACE_LANDMARKS_LEFT_EYEBROW, conn.FACE_LANDMARKS_RIGHT_EYEBROW,
+                conn.FACE_LANDMARKS_LIPS,
+            )
+        ]
+        self.bg_model = bg_model
+        self.rembg = None
+        if bg_model != "mediapipe":
+            from rembg import new_session
+
+            self.rembg = new_session(bg_model)
 
     def close(self):
         self.face.close()
-        self.pose.close()
+        self.seg.close()
 
-    def _mp_image(self, rgb: np.ndarray):
+    def _img(self, rgb):
         return self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
 
     def face_landmarks(self, rgb: np.ndarray) -> np.ndarray | None:
-        """Trả về mảng (478, 2) toạ độ pixel của khuôn mặt lớn nhất."""
         h, w = rgb.shape[:2]
-        # Ảnh quá lớn -> thu nhỏ để detect ổn định hơn
-        scale = min(1.0, 1600 / max(h, w))
-        small = cv2.resize(rgb, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else rgb
-        res = self.face.detect(self._mp_image(small))
-        if not res.face_landmarks:
-            return None
-        best, best_area = None, -1.0
-        for lms in res.face_landmarks:
+        sc = min(1.0, 1280 / max(h, w))
+        small = cv2.resize(rgb, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA) if sc < 1 else rgb
+        res = self.face.detect(self._img(small))
+        best, best_a = None, -1.0
+        for lms in res.face_landmarks or []:
             pts = np.array([[p.x * w, p.y * h] for p in lms], dtype=np.float64)
-            area = np.ptp(pts[:, 0]) * np.ptp(pts[:, 1])
-            if area > best_area:
-                best, best_area = pts, area
+            a = np.ptp(pts[:, 0]) * np.ptp(pts[:, 1])
+            if a > best_a:
+                best, best_a = pts, a
         return best
 
-    def shoulders(self, rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
-        h, w = rgb.shape[:2]
-        res = self.pose.detect(self._mp_image(rgb))
-        if not res.pose_landmarks:
-            return None
-        lms = res.pose_landmarks[0]
-        ls, rs = lms[11], lms[12]
-        if min(ls.visibility or 0, rs.visibility or 0) < 0.3:
-            return None
-        return np.array([ls.x * w, ls.y * h]), np.array([rs.x * w, rs.y * h])
+    def segment(self, rgb: np.ndarray) -> list[np.ndarray]:
+        """6 mặt nạ xác suất: nền, tóc, da người, da mặt, quần áo, khác."""
+        res = self.seg.segment(self._img(rgb))
+        return [m.numpy_view().copy().astype(np.float32) for m in res.confidence_masks]
 
-    def alpha_mask(self, rgb: np.ndarray, alpha_matting: bool) -> np.ndarray:
+    def alpha(self, rgb: np.ndarray) -> np.ndarray | None:
+        if self.rembg is None:
+            return None
         from rembg import remove
 
-        out = remove(
-            Image.fromarray(rgb),
-            session=self.rembg_session,
-            alpha_matting=alpha_matting,
-            alpha_matting_foreground_threshold=240,
-            alpha_matting_background_threshold=15,
-            alpha_matting_erode_size=8,
-            post_process_mask=True,
-        )
-        return np.array(out)[:, :, 3]
+        out = remove(Image.fromarray(rgb), session=self.rembg, post_process_mask=False)
+        return np.asarray(out)[:, :, 3].astype(np.float32) / 255.0
 
 
 # --------------------------------------------------------------------------- #
-# Hình học
+# Bộ lọc
 # --------------------------------------------------------------------------- #
-# Chỉ số landmark của MediaPipe Face Mesh
-LM_CHIN = 152
-LM_FOREHEAD = 10
-LM_FACE_LEFT = 234
-LM_FACE_RIGHT = 454
-LM_EYE_L = [33, 133, 159, 145]  # mắt bên phải ảnh nhìn từ người xem trái
-LM_EYE_R = [362, 263, 386, 374]
+def box(a: np.ndarray, r: int) -> np.ndarray:
+    return cv2.boxFilter(a, -1, (2 * r + 1, 2 * r + 1), normalize=True, borderType=cv2.BORDER_REFLECT)
 
 
-def transform_pts(M: np.ndarray, pts: np.ndarray) -> np.ndarray:
-    return pts @ M[:, :2].T + M[:, 2]
+def guided(I: np.ndarray, p: np.ndarray, r: int, eps: float) -> np.ndarray:
+    mI, mp_ = box(I, r), box(p, r)
+    vI = box(I * I, r) - mI * mI
+    cIp = box(I * p, r) - mI * mp_
+    a = cIp / (vI + eps)
+    b = mp_ - a * mI
+    return box(a, r) * I + box(b, r)
 
 
-def find_head_top(alpha: np.ndarray, cx: float, face_w: float, forehead_y: float, chin_y: float) -> float:
-    """Tìm đỉnh đầu (tóc) trong mặt nạ alpha, quanh cột giữa mặt."""
-    h, w = alpha.shape
-    x0 = int(max(0, cx - 0.25 * face_w))
-    x1 = int(min(w, cx + 0.25 * face_w))
-    band = alpha[:, x0:x1] > 127
-    # Chỉ xét phần phía trên trán
-    face_h = chin_y - forehead_y
-    y_limit = int(min(h, forehead_y))
-    rows = np.where(band[:y_limit].mean(axis=1) > 0.15)[0]
-    est_fallback = forehead_y - 0.35 * face_h
-    if rows.size == 0:
-        return est_fallback
-    # Lấy dải liên tục chứa trán, đi ngược lên tới hàng trống đầu tiên
-    top = y_limit
-    row_set = set(rows.tolist())
-    y = y_limit - 1
-    while y >= 0 and y in row_set:
-        top = y
-        y -= 1
-    # Tóc quá cao bất thường (vd mũ, tóc dựng) -> giới hạn
-    top = max(top, forehead_y - 0.9 * face_h)
-    if top >= forehead_y - 0.05 * face_h:  # mặt nạ hỏng -> ước lượng
-        return est_fallback
-    return float(top)
+def resize_hq(img: np.ndarray, w: int, h: int) -> np.ndarray:
+    shrink = w < img.shape[1] or h < img.shape[0]
+    return cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA if shrink else cv2.INTER_LANCZOS4)
 
 
+def crop_pad(img: np.ndarray, x0: int, y0: int, x1: int, y1: int, fill=0) -> np.ndarray:
+    """Cắt vùng [x0,x1)x[y0,y1), phần ra ngoài ảnh được lấp bằng fill."""
+    h, w = img.shape[:2]
+    out = np.full((y1 - y0, x1 - x0) + img.shape[2:], fill, dtype=img.dtype)
+    sx0, sy0, sx1, sy1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+    if sx1 > sx0 and sy1 > sy0:
+        out[sy0 - y0 : sy1 - y0, sx0 - x0 : sx1 - x0] = img[sy0:sy1, sx0:sx1]
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Phân tích một ảnh
+# --------------------------------------------------------------------------- #
 @dataclass
 class Analysis:
-    M_align: np.ndarray  # ma trận xoay thẳng (2x3) áp lên ảnh gốc
+    roi: np.ndarray  # RGB vùng đầu-vai đã xoay thẳng (uint8)
+    alpha: np.ndarray  # mặt nạ người (float 0..1), cùng cỡ roi
+    skin: np.ndarray  # mặt nạ da (float 0..1), cùng cỡ roi
+    cx: float
+    top: float
+    chin: float
+    src_bottom: int
+    body_cut: bool
+    shoulder_y: float | None
+    rs: float  # điểm ảnh ROI trên mỗi điểm ảnh gốc
     roll_deg: float
-    face_cx: float
-    face_w: float
-    chin_y: float
-    forehead_y: float
-    head_top_y: float
-    eye_y: float
-    shoulders: tuple[np.ndarray, np.ndarray] | None
-    body_bottom_y: float
-    landmarks: np.ndarray
 
 
-def analyse(det: Detectors, rgb: np.ndarray, alpha: np.ndarray, straighten: bool) -> Analysis | None:
+def analyse(det: Detectors, rgb: np.ndarray, straighten: bool = True) -> Analysis:
+    H, W = rgb.shape[:2]
     lms = det.face_landmarks(rgb)
     if lms is None:
-        return None
-    eye_l = lms[LM_EYE_L].mean(axis=0)
-    eye_r = lms[LM_EYE_R].mean(axis=0)
-    dx, dy = eye_r - eye_l
-    roll = math.degrees(math.atan2(dy, dx))
-    if not straighten or abs(roll) < 0.5 or abs(roll) > 30:
-        roll_applied = 0.0
+        raise ValueError("không tìm thấy khuôn mặt")
+    eL, eR = lms[LM_EYE_L].mean(0), lms[LM_EYE_R].mean(0)
+    roll = math.atan2(eR[1] - eL[1], eR[0] - eL[0])
+    deg = math.degrees(roll)
+    if not straighten or abs(deg) < 0.5 or abs(deg) > 30:
+        roll, deg = 0.0, 0.0
+    c = (eL + eR) / 2
+    cs, sn = math.cos(-roll), math.sin(-roll)
+    R = np.array([[cs, -sn], [sn, cs]])
+    P = (lms - c) @ R.T + c  # toạ độ đã xoay thẳng (trong hệ ảnh gốc)
+
+    face_cx = (P[LM_FACE_L, 0] + P[LM_FACE_R, 0]) / 2
+    face_w = abs(P[LM_FACE_R, 0] - P[LM_FACE_L, 0])
+    chin, fore = P[LM_CHIN, 1], P[LM_FOREHEAD, 1]
+    face_h = chin - fore
+    head0 = chin - (fore - 0.45 * face_h)
+
+    roi_w, roi_h = 2.3 * head0, 3.0 * head0
+    rs = min(1.0, 2600 / roi_h)
+    rx = round((face_cx - 1.15 * head0) * rs)
+    ry = round((fore - 0.45 * face_h - 0.55 * head0) * rs)
+    w, h = round(roi_w * rs), round(roi_h * rs)
+
+    # Đưa ảnh gốc vào ROI: thu nhỏ một lần (INTER_AREA), xoay (Lanczos) nếu cần
+    src = cv2.resize(rgb, (round(W * rs), round(H * rs)), interpolation=cv2.INTER_AREA) if rs < 0.999 else rgb
+    ones = np.full(src.shape[:2], 255, np.uint8)
+    # rembg cần thấy cả ảnh (ngữ cảnh) mới tách chuẩn: chạy trên toàn ảnh thu nhỏ
+    full_alpha = None
+    if det.rembg is not None:
+        kk = min(1.0, 1024 / max(H, W))
+        a_full = det.alpha(cv2.resize(rgb, (round(W * kk), round(H * kk)), interpolation=cv2.INTER_AREA))
+        full_alpha = cv2.resize(a_full, (src.shape[1], src.shape[0]), interpolation=cv2.INTER_CUBIC).clip(0, 1)
+
+    def place(img, interp, fill):
+        if roll == 0.0:
+            return crop_pad(img, rx, ry, rx + w, ry + h, fill)
+        cc = c * rs
+        M = cv2.getRotationMatrix2D((float(cc[0]), float(cc[1])), deg, 1.0)
+        M[:, 2] -= (rx, ry)
+        bv = (fill,) * 3 if img.ndim == 3 else fill
+        return cv2.warpAffine(img, M, (w, h), flags=interp, borderValue=bv)
+
+    roi = place(src, cv2.INTER_LANCZOS4, 128)
+    valid = place(ones, cv2.INTER_LINEAR, 0).astype(np.float32) / 255.0
+
+    # Mặt nạ: tách nền chính xác (rembg) + phân vùng da (MediaPipe) ở cỡ nhỏ
+    k = min(1.0, 1024 / max(w, h))
+    small = cv2.resize(roi, (round(w * k), round(h * k)), interpolation=cv2.INTER_AREA)
+    masks = det.segment(small)
+    ws, hs = small.shape[1], small.shape[0]
+    masks = [cv2.resize(m, (ws, hs), interpolation=cv2.INTER_LINEAR) if m.shape != (hs, ws) else m for m in masks]
+    if full_alpha is not None:
+        alpha_roi = place(full_alpha, cv2.INTER_LINEAR, 0)
+        a_small = cv2.resize(alpha_roi, (ws, hs), interpolation=cv2.INTER_AREA)
+    else:  # chỉ MediaPipe: tinh chỉnh viền bằng guided filter
+        gray = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
+        a_small = np.clip((guided(gray, 1 - masks[0], max(2, round(ws / 180)), 2e-3) - 0.18) / 0.64, 0, 1)
+    skin_s = np.clip(np.maximum(masks[2], masks[3]) * 1.2, 0, 1)
+
+    # Chừa mắt, lông mày, môi khỏi vùng da
+    hole = np.zeros((hs, ws), np.uint8)
+    Ps = (P - (rx / rs, ry / rs)) * rs * k
+    thick = max(3, round(face_w * rs * k * 0.045))
+    for idx in det.features:
+        hull = cv2.convexHull(Ps[idx].astype(np.float32)).astype(np.int32)
+        cv2.fillPoly(hole, [hull], 255)
+        cv2.polylines(hole, [hull], True, 255, thick, lineType=cv2.LINE_AA)
+    skin_s = box(skin_s * (1 - hole / 255.0), max(2, round(ws / 200))) * a_small
+
+    if full_alpha is not None:
+        alpha = alpha_roi.clip(0, 1) * valid
     else:
-        roll_applied = roll
-    center = tuple(((eye_l + eye_r) / 2).tolist())
-    M = cv2.getRotationMatrix2D(center, roll_applied, 1.0)
+        alpha = cv2.resize(a_small, (w, h), interpolation=cv2.INTER_CUBIC).clip(0, 1) * valid
+    skin = cv2.resize(skin_s.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR).clip(0, 1)
 
-    h, w = alpha.shape
-    if roll_applied:
-        alpha_r = cv2.warpAffine(alpha, M, (w, h), flags=cv2.INTER_LINEAR, borderValue=0)
-    else:
-        alpha_r = alpha
-    p = transform_pts(M, lms)
+    # Toạ độ trong ROI
+    cx = (face_cx * rs) - rx
+    fw = face_w * rs
+    fore_r, chin_r = fore * rs - ry, chin * rs - ry
+    fh = chin_r - fore_r
+    x0, x1 = max(0, round(cx - 0.25 * fw)), min(w, round(cx + 0.25 * fw))
+    band = (alpha[:, x0:x1] > 0.5).mean(axis=1) > 0.15
+    top = min(h - 1, round(fore_r))
+    while top > 0 and band[top - 1]:
+        top -= 1
+    top = max(top, fore_r - 0.9 * fh)
+    if top >= fore_r - 0.05 * fh:
+        top = fore_r - 0.35 * fh
 
-    face_cx = float((p[LM_FACE_LEFT, 0] + p[LM_FACE_RIGHT, 0]) / 2)
-    face_w = float(abs(p[LM_FACE_RIGHT, 0] - p[LM_FACE_LEFT, 0]))
-    chin_y = float(p[LM_CHIN, 1])
-    forehead_y = float(p[LM_FOREHEAD, 1])
-    eye_y = float((transform_pts(M, eye_l[None])[0, 1] + transform_pts(M, eye_r[None])[0, 1]) / 2)
-    head_top = find_head_top(alpha_r, face_cx, face_w, forehead_y, chin_y)
-
-    sh = det.shoulders(rgb)
-    if sh is not None:
-        sh = (transform_pts(M, sh[0][None])[0], transform_pts(M, sh[1][None])[0])
-
-    ys = np.where((alpha_r > 127).any(axis=1))[0]
-    body_bottom = float(ys.max()) if ys.size else float(h)
-
-    return Analysis(M, roll_applied, face_cx, face_w, chin_y, forehead_y, head_top, eye_y, sh, body_bottom, p)
+    ci = int(np.clip(round(cx), 0, w - 1))
+    col = np.where(valid[:, ci] > 0.5)[0]
+    src_bottom = int(col.max()) if col.size else h - 1
+    row = alpha[max(0, src_bottom - 2), max(0, round(cx - fw)) : min(w, round(cx + fw))]
+    body_cut = bool((row > 0.5).any())
+    shoulder_y = None
+    for y in range(round(chin_r), src_bottom + 1):
+        xs = np.where(alpha[y] > 0.5)[0]
+        if xs.size and xs[-1] - xs[0] > 1.6 * fw:
+            shoulder_y = float(y)
+            break
+    return Analysis(roi, alpha, skin, cx, float(top), float(chin_r), src_bottom, body_cut, shoulder_y, rs, deg)
 
 
-def render(
-    rgb: np.ndarray,
-    alpha: np.ndarray,
-    a: Analysis,
-    spec: PhotoSpec,
-    dpi: int,
-    bg: tuple[int, int, int],
-) -> tuple[Image.Image, list[str]]:
-    out_w, out_h = spec.size_px(dpi)
-    warnings: list[str] = []
+# --------------------------------------------------------------------------- #
+# Dựng ảnh đầu ra
+# --------------------------------------------------------------------------- #
+def beautify(img: np.ndarray, m: np.ndarray, strength: float) -> np.ndarray:
+    ys, xs = np.where(m > 0.02)
+    if ys.size == 0:
+        return img
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    sub = img[y0:y1, x0:x1].astype(np.float32) / 255
+    r = max(2, round(img.shape[1] / 110))
+    eps = (0.025 + 0.035 * strength) ** 2
+    sm = np.dstack([guided(sub[..., c], sub[..., c], r, eps) for c in range(3)])
+    keep, lift = 0.35 - 0.2 * strength, 1 + 0.05 * strength
+    v = (sm + keep * (sub - sm)) * lift
+    t = (m[y0:y1, x0:x1] * min(1.0, strength * 1.3))[..., None]
+    out = img.copy()
+    out[y0:y1, x0:x1] = np.clip((sub + t * (v - sub)) * 255 + 0.5, 0, 255).astype(np.uint8)
+    return out
 
-    head_h = a.chin_y - a.head_top_y
-    head_ratio, top_ratio = spec.head_ratio, spec.top_ratio
 
-    # Nếu ảnh gốc không đủ phần thân phía dưới (thân chạm mép dưới ảnh), thay
-    # vì để trống/kéo giãn: tăng nhẹ khoảng trên đầu, nếu chưa đủ thì phóng to đầu.
-    img_h = rgb.shape[0]
-    body_cut = a.body_bottom_y >= img_h - 3
-    avail = img_h - a.head_top_y  # từ đỉnh đầu tới mép dưới ảnh gốc
-    need = head_h * (1 - top_ratio) / head_ratio  # từ đỉnh đầu tới mép dưới khung
-    if body_cut and need > avail:
-        MAX_TOP, MAX_HEAD = 0.14, 0.80
-        t = 1 - avail * head_ratio / head_h
-        if t <= MAX_TOP:
-            top_ratio = t
+def sharpen(img: np.ndarray, amount: np.ndarray | float) -> np.ndarray:
+    f = img.astype(np.float32)
+    blur = cv2.GaussianBlur(f, (3, 3), 0)
+    if isinstance(amount, np.ndarray):
+        amount = amount[..., None]
+    return np.clip(f + amount * (f - blur) + 0.5, 0, 255).astype(np.uint8)
+
+
+def render(a: Analysis, spec: PhotoSpec, opt: Options, adj=(0, 0, 0)) -> tuple[Image.Image, list[str]]:
+    """adj = (zoom, dx, dy): chỉnh tay từng ảnh, mỗi bước 4% / 2%."""
+    zoom, dx, dy = adj
+    out_w, out_h = spec.size_px(opt.dpi)
+    warns: list[str] = []
+    head_h = a.chin - a.top
+    hr = spec.head_ratio * (1 + 0.02 * opt.head_adj) * (1 + 0.04 * zoom)
+    tr = spec.top_ratio
+    need, avail = head_h * (1 - tr) / hr, a.src_bottom - a.top
+    if a.body_cut and need > avail:
+        t = 1 - avail * hr / head_h
+        if t <= 0.14:
+            tr = t
         else:
-            top_ratio = MAX_TOP
-            head_ratio = min(MAX_HEAD, head_h * (1 - MAX_TOP) / avail)
-        warnings.append(
-            f"ảnh gốc chụp sát, thiếu phần ngực/vai -> đã tự chỉnh (đầu {head_ratio:.0%}, "
-            f"trên đầu {top_ratio:.0%}); nên chụp rộng hơn"
-        )
+            tr, hr = 0.14, min(0.8, head_h * (1 - 0.14) / avail)
+        warns.append("ảnh gốc chụp sát, thiếu ngực/vai nên đã tự phóng to đầu")
+    s = hr * out_h / head_h
+    crop_top = a.top - tr * out_h / s - dy * 0.02 * out_h / s
+    crop_left = a.cx - out_w / 2 / s - dx * 0.02 * out_w / s
+    if a.shoulder_y is None:
+        warns.append("không thấy rõ vai")
+    elif a.shoulder_y > crop_top + out_h / s:
+        warns.append("vai nằm ngoài khung")
+    up = s * a.rs
+    if up > 1.15:
+        warns.append(f"ảnh gốc không đủ điểm ảnh cho {opt.dpi} DPI (phóng to x{up:.1f})")
 
-    scale = head_ratio * out_h / head_h
-    crop_top = a.head_top_y - top_ratio * out_h / scale
-    crop_left = a.face_cx - (out_w / 2) / scale
-    crop_bottom = crop_top + out_h / scale
+    x0, y0 = round(crop_left), round(crop_top)
+    x1, y1 = x0 + max(1, round(out_w / s)), y0 + max(1, round(out_h / s))
+    rgb = resize_hq(crop_pad(a.roi, x0, y0, x1, y1, 128), out_w, out_h)
+    al = resize_hq(crop_pad(a.alpha, x0, y0, x1, y1, 0), out_w, out_h).clip(0, 1)[..., None]
+    bg = np.array(opt.bg, np.float32)[None, None]
+    img = np.clip(rgb.astype(np.float32) * al + bg * (1 - al) + 0.5, 0, 255).astype(np.uint8)
 
-    # Kiểm tra vai
-    if a.shoulders is not None:
-        sh_y = max(a.shoulders[0][1], a.shoulders[1][1])
-        if sh_y > crop_bottom:
-            warnings.append("vai nằm ngoài khung - cân nhắc giảm --head-ratio")
-    else:
-        warnings.append("không nhận diện rõ vai")
-    if body_cut and crop_bottom > img_h + 1:
-        missing = (crop_bottom - img_h) * scale / out_h * 100
-        warnings.append(f"mép dưới bị trống {missing:.0f}% do ảnh gốc quá sát")
-    if scale > 1.5:
-        warnings.append(f"độ phân giải gốc thấp (phóng to x{scale:.1f}), ảnh in có thể mờ")
-
-    # Ma trận tổng: xoay thẳng -> dịch -> scale
-    T = np.array([[scale, 0, -crop_left * scale], [0, scale, -crop_top * scale]], dtype=np.float64)
-    M = T @ np.vstack([a.M_align, [0, 0, 1]])
-    interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
-    rgb_o = cv2.warpAffine(rgb, M, (out_w, out_h), flags=interp, borderMode=cv2.BORDER_REPLICATE)
-    alpha_o = cv2.warpAffine(alpha, M, (out_w, out_h), flags=interp, borderValue=0)
-
-    af = (alpha_o.astype(np.float32) / 255.0)[..., None]
-    bg_arr = np.array(bg, dtype=np.float32)[None, None, :]
-    comp = rgb_o.astype(np.float32) * af + bg_arr * (1 - af)
-    img = Image.fromarray(np.clip(comp + 0.5, 0, 255).astype(np.uint8))
-    return img, warnings
+    st = opt.beauty / 100
+    skin = None
+    if st > 0:
+        skin = resize_hq(crop_pad(a.skin, x0, y0, x1, y1, 0), out_w, out_h).clip(0, 1)
+        img = beautify(img, skin, st)
+    if opt.sharpen and up < 1:
+        img = sharpen(img, 0.45 * (1 - skin * st) if skin is not None else 0.45)
+    return Image.fromarray(img), warns
 
 
 def make_sheet(photo: Image.Image, dpi: int, paper_mm=(102, 152), gap_mm=2.0) -> Image.Image:
-    """Xếp nhiều ảnh lên giấy 10x15 cm để in, có viền cắt mảnh."""
+    from PIL import ImageDraw
+
     pw, ph = round(paper_mm[0] / 25.4 * dpi), round(paper_mm[1] / 25.4 * dpi)
     w, h = photo.size
     gap = round(gap_mm / 25.4 * dpi)
     best = None
-    for rot in (False, True):
-        PW, PH = (ph, pw) if rot else (pw, ph)
+    for PW, PH in ((pw, ph), (ph, pw)):
         cols, rows = (PW - gap) // (w + gap), (PH - gap) // (h + gap)
         if best is None or cols * rows > best[0]:
-            best = (cols * rows, rot, cols, rows, PW, PH)
-    _, rot, cols, rows, PW, PH = best
+            best = (cols * rows, cols, rows, PW, PH)
+    _, cols, rows, PW, PH = best
     sheet = Image.new("RGB", (PW, PH), (255, 255, 255))
-    ox = (PW - cols * w - (cols - 1) * gap) // 2
-    oy = (PH - rows * h - (rows - 1) * gap) // 2
-    from PIL import ImageDraw
-
+    ox, oy = (PW - cols * w - (cols - 1) * gap) // 2, (PH - rows * h - (rows - 1) * gap) // 2
     d = ImageDraw.Draw(sheet)
     for r in range(rows):
-        for c in range(cols):
-            x, y = ox + c * (w + gap), oy + r * (h + gap)
+        for cc in range(cols):
+            x, y = ox + cc * (w + gap), oy + r * (h + gap)
             sheet.paste(photo, (x, y))
             d.rectangle([x - 1, y - 1, x + w, y + h], outline=(200, 200, 200))
     return sheet
 
 
-def debug_image(rgb: np.ndarray, a: Analysis) -> Image.Image:
-    h, w = rgb.shape[:2]
-    img = cv2.warpAffine(rgb, a.M_align, (w, h), borderMode=cv2.BORDER_REPLICATE).copy()
-    t = max(2, w // 400)
-    for x, y in a.landmarks[::4]:
-        cv2.circle(img, (int(x), int(y)), t, (0, 255, 0), -1)
-    for y, col in ((a.head_top_y, (255, 0, 0)), (a.chin_y, (0, 0, 255)), (a.eye_y, (255, 200, 0))):
-        cv2.line(img, (0, int(y)), (w, int(y)), col, t)
-    cv2.line(img, (int(a.face_cx), 0), (int(a.face_cx), h), (255, 0, 255), t)
-    if a.shoulders:
-        for s in a.shoulders:
-            cv2.circle(img, (int(s[0]), int(s[1])), 6 * t, (255, 128, 0), -1)
-    return Image.fromarray(img)
+def jpeg_bytes(img: Image.Image, dpi: int) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=95, dpi=(dpi, dpi), subsampling=0)
+    return buf.getvalue()
+
+
+def load_rgb(src) -> np.ndarray:
+    """src: đường dẫn hoặc bytes."""
+    try:
+        import pillow_heif  # type: ignore
+
+        pillow_heif.register_heif_opener()
+    except ImportError:
+        pass
+    img = Image.open(io.BytesIO(src) if isinstance(src, (bytes, bytearray)) else src)
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "LA", "P"):
+        img = img.convert("RGBA")
+        img = Image.alpha_composite(Image.new("RGBA", img.size, (255, 255, 255, 255)), img)
+    return np.array(img.convert("RGB"))
+
+
+class Processor:
+    """Xử lý một ảnh -> danh sách (tên file, bytes JPEG) + cảnh báo."""
+
+    def __init__(self, bg_model: str = "u2net_human_seg"):
+        self.det = Detectors(bg_model)
+
+    def process(self, src, stem: str, opt: Options) -> tuple[list[tuple[str, bytes]], list[str], Image.Image | None]:
+        rgb = load_rgb(src)
+        a = analyse(self.det, rgb, opt.straighten)
+        outs, warns, preview = [], [], None
+        if a.roll_deg:
+            warns.append(f"đã xoay thẳng {a.roll_deg:+.1f}°")
+        for size in opt.sizes:
+            img, w = render(a, SPECS[size], opt)
+            warns += [x for x in w if x not in warns]
+            outs.append((f"{stem}_{size}.jpg", jpeg_bytes(img, opt.dpi)))
+            preview = preview or img
+            if opt.sheet:
+                outs.append((f"{stem}_{size}_trang_in_10x15.jpg", jpeg_bytes(make_sheet(img, opt.dpi), opt.dpi)))
+        return outs, warns, preview
+
+    def close(self):
+        self.det.close()
 
 
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
-def load_rgb(path: Path) -> np.ndarray:
-    if path.suffix.lower() == ".heic":
-        try:
-            import pillow_heif  # type: ignore
-
-            pillow_heif.register_heif_opener()
-        except ImportError:
-            raise RuntimeError("cần cài pillow-heif để đọc ảnh HEIC: pip install pillow-heif")
-    img = ImageOps.exif_transpose(Image.open(path))
-    if img.mode in ("RGBA", "LA", "P"):
-        img = img.convert("RGBA")
-        bgw = Image.new("RGBA", img.size, (255, 255, 255, 255))
-        img = Image.alpha_composite(bgw, img)
-    return np.array(img.convert("RGB"))
-
-
 def collect_inputs(inputs: list[str]) -> list[Path]:
     files: list[Path] = []
     for s in inputs:
@@ -403,24 +494,19 @@ def parse_color(s: str) -> tuple[int, int, int]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Tạo ảnh thẻ: tách nền, nền trắng, căn mặt/vai, cắt 3x4/4x6.")
+    ap = argparse.ArgumentParser(description="Tạo ảnh thẻ: tách nền, nền trắng, căn mặt/vai, làm đẹp da.")
     ap.add_argument("inputs", nargs="+", help="file ảnh hoặc thư mục")
-    ap.add_argument("-o", "--output", default="ket_qua", help="thư mục xuất (mặc định: ket_qua)")
-    ap.add_argument(
-        "-s", "--size", nargs="+", default=["3x4", "4x6"], choices=list(SPECS),
-        help="kích thước cm (mặc định: 3x4 4x6)",
-    )
-    ap.add_argument("--dpi", type=int, default=300)
-    ap.add_argument("--head-ratio", type=float, help="tỉ lệ đầu (đỉnh tóc->cằm)/chiều cao ảnh, ghi đè mặc định")
-    ap.add_argument("--top-ratio", type=float, help="khoảng trống trên đầu/chiều cao ảnh, ghi đè mặc định")
-    ap.add_argument("--bg", type=parse_color, default=(255, 255, 255), help="màu nền hex (mặc định FFFFFF)")
+    ap.add_argument("-o", "--output", default="ket_qua")
+    ap.add_argument("-s", "--size", nargs="+", default=["3x4", "4x6"], choices=list(SPECS))
+    ap.add_argument("--dpi", type=int, default=600, choices=[300, 600])
+    ap.add_argument("--head-adj", type=int, default=0, help="-10..10: đầu nhỏ/to hơn, mỗi bước 2%%")
+    ap.add_argument("--beauty", type=int, default=40, help="làm đẹp da 0..100 (0 = tắt)")
+    ap.add_argument("--no-sharpen", action="store_true")
+    ap.add_argument("--bg", type=parse_color, default=(255, 255, 255))
     ap.add_argument("--model", default="u2net_human_seg",
-                    help="model rembg: u2net_human_seg (mặc định), birefnet-portrait (đẹp hơn, chậm), isnet-general-use")
-    ap.add_argument("--alpha-matting", action="store_true", help="tinh chỉnh viền tóc (chậm hơn)")
-    ap.add_argument("--no-straighten", action="store_true", help="không tự xoay thẳng đầu")
-    ap.add_argument("--sheet", action="store_true", help="xuất thêm trang in 10x15cm xếp nhiều ảnh")
-    ap.add_argument("--png", action="store_true", help="lưu thêm ảnh tách nền trong suốt (PNG)")
-    ap.add_argument("--debug", action="store_true", help="lưu ảnh đánh dấu mặt/đỉnh đầu/cằm/vai")
+                    help="tách nền: u2net_human_seg (mặc định), birefnet-portrait (đẹp, chậm), mediapipe (nhanh)")
+    ap.add_argument("--no-straighten", action="store_true")
+    ap.add_argument("--sheet", action="store_true", help="xuất thêm trang in 10x15cm")
     args = ap.parse_args(argv)
 
     files = collect_inputs(args.inputs)
@@ -429,50 +515,23 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     out_dir = Path(args.output)
     out_dir.mkdir(parents=True, exist_ok=True)
-
+    opt = Options(args.size, args.dpi, args.bg, args.head_adj, args.beauty, not args.no_sharpen,
+                  not args.no_straighten, args.sheet)
     print(f"Khởi tạo model ({args.model}) ...", flush=True)
-    det = Detectors(args.model)
-
+    proc = Processor(args.model)
     ok = fail = 0
     for i, f in enumerate(files, 1):
         print(f"[{i}/{len(files)}] {f.name}", flush=True)
         try:
-            rgb = load_rgb(f)
-            alpha = det.alpha_mask(rgb, args.alpha_matting)
-            a = analyse(det, rgb, alpha, straighten=not args.no_straighten)
-            if a is None:
-                print("  LỖI: không tìm thấy khuôn mặt", flush=True)
-                fail += 1
-                continue
-            if a.roll_deg:
-                print(f"  xoay thẳng {a.roll_deg:+.1f}°")
-            stem = f.stem
-            if args.png:
-                rgba = np.dstack([rgb, alpha])
-                Image.fromarray(rgba).save(out_dir / f"{stem}_tach_nen.png")
-            if args.debug:
-                debug_image(rgb, a).save(out_dir / f"{stem}_debug.jpg", quality=85)
-            for size in args.size:
-                base = SPECS[size]
-                spec = PhotoSpec(
-                    base.name, base.width_mm, base.height_mm,
-                    args.head_ratio or base.head_ratio,
-                    args.top_ratio if args.top_ratio is not None else base.top_ratio,
-                )
-                img, warns = render(rgb, alpha, a, spec, args.dpi, args.bg)
-                out = out_dir / f"{stem}_{size}.jpg"
-                img.save(out, quality=95, dpi=(args.dpi, args.dpi), subsampling=0)
-                msg = f"  -> {out.name} ({img.width}x{img.height}px)"
-                print(msg + ("" if not warns else "\n     ! " + "\n     ! ".join(warns)), flush=True)
-                if args.sheet:
-                    make_sheet(img, args.dpi).save(
-                        out_dir / f"{stem}_{size}_trang_in_10x15.jpg", quality=95, dpi=(args.dpi, args.dpi)
-                    )
+            outs, warns, _ = proc.process(f, f.stem, opt)
+            for name, data in outs:
+                (out_dir / name).write_bytes(data)
+            print(f"  -> {len(outs)} ảnh" + "".join(f"\n     ! {w}" for w in warns), flush=True)
             ok += 1
         except Exception as e:  # noqa: BLE001
             print(f"  LỖI: {e}", flush=True)
             fail += 1
-    det.close()
+    proc.close()
     print(f"\nXong: {ok} thành công, {fail} lỗi. Kết quả ở: {out_dir.resolve()}")
     return 0 if fail == 0 else 2
 
