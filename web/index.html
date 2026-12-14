@@ -99,6 +99,11 @@ button:disabled{opacity:.45;cursor:default}
     <p class="small">600 DPI: ảnh 3x4 = 709×945 px, 4x6 = 945×1417 px. Cần ảnh gốc đủ nét.</p>
   </section>
   <section>
+    <h2>Làm đẹp da</h2>
+    <div class="range"><input type="range" id="beauty" min="0" max="100" step="10" value="40" aria-label="Làm đẹp da"><output id="beautyOut">40%</output></div>
+    <p class="small">Mịn và sáng da nhẹ, giữ nguyên mắt, lông mày, môi. Kéo về 0 để tắt.</p>
+  </section>
+  <section>
     <h2>Màu nền</h2>
     <div class="opts" id="bgs"></div>
   </section>
@@ -335,7 +340,37 @@ async function analyse(file) {
   const aS = new Float32Array(ws*hs);
   if (mw === ws && mh === hs) for (let i=0; i<ws*hs; i++) aS[i] = 1-bgc[i];
   else for (let y=0; y<hs; y++) for (let x=0; x<ws; x++) aS[y*ws+x] = 1-bgc[Math.min(mh-1,(y*mh/hs)|0)*mw + Math.min(mw-1,(x*mw/ws)|0)];
+  // Mặt nạ da (da mặt + da người) để làm đẹp da, chừa mắt, lông mày, môi
+  const skinS = new Float32Array(ws*hs);
+  { const fsk = sr.confidenceMasks[3].getAsFloat32Array(), bsk = sr.confidenceMasks[2].getAsFloat32Array();
+    for (let y=0; y<hs; y++) for (let x=0; x<ws; x++) {
+      const j = (mw === ws && mh === hs) ? y*ws+x : Math.min(mh-1,(y*mh/hs)|0)*mw + Math.min(mw-1,(x*mw/ws)|0);
+      skinS[y*ws+x] = Math.max(fsk[j], bsk[j]);
+    } }
   sr.close?.();
+  const skin = canvas(ws,hs), skx = skin.getContext('2d', {willReadFrequently:true});
+  { const im = skx.createImageData(ws,hs);
+    for (let i=0; i<ws*hs; i++) im.data[i*4+3] = Math.round(Math.min(1, skinS[i]*1.2)*255);
+    skx.putImageData(im,0,0);
+    const toS = i => [(P[i].x-roiX)*rs*k, (P[i].y-roiY)*rs*k];
+    const feats = [FaceLandmarker.FACE_LANDMARKS_LEFT_EYE, FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE, FaceLandmarker.FACE_LANDMARKS_LEFT_EYEBROW,
+                   FaceLandmarker.FACE_LANDMARKS_RIGHT_EYEBROW, FaceLandmarker.FACE_LANDMARKS_LIPS];
+    skx.globalCompositeOperation = 'destination-out'; skx.lineJoin = 'round'; skx.lineCap = 'round';
+    skx.lineWidth = Math.max(3, faceW*rs*k*.045); skx.strokeStyle = skx.fillStyle = '#000';
+    for (const conns of feats) {
+      if (!conns) continue;
+      const pts = [...new Set(conns.flatMap(c => [c.start, c.end]))].map(toS);
+      const cx0 = pts.reduce((a,p)=>a+p[0],0)/pts.length, cy0 = pts.reduce((a,p)=>a+p[1],0)/pts.length;
+      pts.sort((a,b) => Math.atan2(a[1]-cy0,a[0]-cx0) - Math.atan2(b[1]-cy0,b[0]-cx0));
+      skx.beginPath(); pts.forEach((p,i) => i ? skx.lineTo(p[0],p[1]) : skx.moveTo(p[0],p[1])); skx.closePath(); skx.fill(); skx.stroke();
+    }
+    // làm mềm mép mặt nạ da
+    const m = skx.getImageData(0,0,ws,hs), md = m.data, f = new Float32Array(ws*hs);
+    for (let i=0; i<ws*hs; i++) f[i] = md[i*4+3]/255;
+    const fb = box(f, ws, hs, Math.max(2, Math.round(ws/200)));
+    for (let i=0; i<ws*hs; i++) { md[i*4] = md[i*4+1] = md[i*4+2] = 0; md[i*4+3] = Math.round(fb[i]*aS[i]*255); }
+    skx.globalCompositeOperation = 'source-over'; skx.putImageData(m,0,0);
+  }
 
   const sd = sctx.getImageData(0,0,ws,hs), d = sd.data;
   const vS = canvas(ws,hs), vsctx = vS.getContext('2d', {willReadFrequently:true}); vsctx.drawImage(vc,0,0,ws,hs);
@@ -379,7 +414,7 @@ async function analyse(file) {
     let l=-1, rr=-1; for (let x=0; x<w; x++) if (AL(x,y)>.5) { if (l<0) l=x; rr=x; }
     if (l>=0 && rr-l > 1.6*fw) { shoulderY = y; break; }
   }
-  return {cut, w, h, cx, top, chin:chinR, srcBottom, bodyCut, shoulderY, rs, deg: roll ? deg : 0};
+  return {cut, skin, w, h, cx, top, chin:chinR, srcBottom, bodyCut, shoulderY, rs, deg: roll ? deg : 0};
 }
 
 // ---------- dựng ảnh đầu ra ----------
@@ -392,14 +427,36 @@ function setDpi(buf) {
 const toJpeg = cv => new Promise(res => cv.toBlob(async bl => res(new Blob([setDpi(await bl.arrayBuffer())], {type:'image/jpeg'})), 'image/jpeg', .95));
 
 // Làm nét nhẹ (unsharp mask 3x3) để bù độ mềm khi thu nhỏ
-function sharpen(ctx, w, h, amt) {
+// Làm đẹp da: lọc giữ cạnh (guided filter tự dẫn) chỉ trên vùng da, giữ lại một phần vân da cho tự nhiên, sáng da nhẹ
+function beautify(ctx, w, h, m, str) {
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y=0; y<h; y++) for (let x=0; x<w; x++) if (m[y*w+x] > .02) { if (x<x0) x0=x; if (x>x1) x1=x; if (y<y0) y0=y; if (y>y1) y1=y; }
+  if (x1 < 0) return;
+  const bw = x1-x0+1, bh = y1-y0+1;
+  const im = ctx.getImageData(x0,y0,bw,bh), d = im.data, N = bw*bh;
+  const r = Math.max(2, Math.round(w/110)), eps = (.025 + .035*str)**2;
+  const ch = [0,1,2].map(c => { const a = new Float32Array(N); for (let i=0; i<N; i++) a[i] = d[i*4+c]/255; return a; });
+  const sm = ch.map(a => guided(a, a, bw, bh, r, eps));
+  const keep = .35 - .2*str;          // giữ lại vân da
+  const lift = 1 + .05*str;            // sáng da nhẹ
+  for (let y=0; y<bh; y++) for (let x=0; x<bw; x++) {
+    const i = y*bw+x, t = m[(y+y0)*w + x+x0]*Math.min(1, str*1.3);
+    if (t <= 0) continue;
+    for (let c=0; c<3; c++) {
+      const o = ch[c][i], v = (sm[c][i] + keep*(o - sm[c][i])) * lift;
+      d[i*4+c] = Math.round(255*(o + t*(v - o)));
+    }
+  }
+  ctx.putImageData(im, x0, y0);
+}
+function sharpen(ctx, w, h, amt, skin, str) {
   const im = ctx.getImageData(0,0,w,h), d = im.data, o = new Uint8ClampedArray(d);
   for (let y=1; y<h-1; y++) for (let x=1; x<w-1; x++) {
     const i = (y*w+x)*4;
     for (let c=0; c<3; c++) {
       const j = i+c;
       const b = (4*o[j] + 2*(o[j-4]+o[j+4]+o[j-w*4]+o[j+w*4]) + o[j-w*4-4]+o[j-w*4+4]+o[j+w*4-4]+o[j+w*4+4]) / 16;
-      d[j] = o[j] + amt*(o[j]-b);
+      d[j] = o[j] + (skin ? amt*(1 - skin[y*w+x]*str) : amt)*(o[j]-b);
     }
   }
   ctx.putImageData(im,0,0);
@@ -435,7 +492,16 @@ async function render(a, spec, opt, adj) {
     ctx.drawImage(bm, 0, 0); bm.close(); done = true;
   } catch {}
   if (!done) { ctx.setTransform(s,0,0,s,-sx*s,-sy*s); ctx.drawImage(a.cut, 0, 0); ctx.setTransform(1,0,0,1,0,0); }
-  if (opt.sharp && up < 1) sharpen(ctx, outW, outH, .45);
+  // Mặt nạ da ở kích thước đầu ra
+  let skinM = null;
+  if (opt.beauty > 0) {
+    const mk = canvas(outW, outH), mx = mk.getContext('2d', {willReadFrequently:true});
+    mx.imageSmoothingQuality = 'high'; mx.setTransform(s,0,0,s,-sx*s,-sy*s); mx.drawImage(a.skin, 0, 0, a.w, a.h);
+    const md = mx.getImageData(0,0,outW,outH).data; skinM = new Float32Array(outW*outH);
+    for (let i=0; i<outW*outH; i++) skinM[i] = md[i*4+3]/255;
+    beautify(ctx, outW, outH, skinM, opt.beauty/100);
+  }
+  if (opt.sharp && up < 1) sharpen(ctx, outW, outH, .45, skinM, opt.beauty/100);
   return {cv, warns, outW, outH};
 }
 
@@ -460,6 +526,7 @@ const opts = () => ({
   sheet: $('#sheet').checked,
   dpi: DPI = +document.querySelector('#dpis input:checked').value,
   sharp: $('#sharp').checked,
+  beauty: +$('#beauty').value,
 });
 
 function addFiles(files) {
@@ -544,6 +611,7 @@ $('#list').addEventListener('click', async e => {
 let redrawT;
 const redrawAll = () => { clearTimeout(redrawT); redrawT = setTimeout(async () => { for (const it of items) if (it.a) await draw(it); }, 120); };
 $('aside').addEventListener('change', redrawAll);
+$('#beauty').addEventListener('input', e => { $('#beautyOut').textContent = e.target.value + '%'; redrawAll(); });
 $('#headAdj').addEventListener('input', e => { const v = +e.target.value; $('#headOut').textContent = v ? (v>0?'+':'')+v*2+'%' : 'Chuẩn'; redrawAll(); });
 
 const fileIn = $('#file');
