@@ -449,7 +449,7 @@ async function draw(it) {
       <button type="button" data-k="dx" data-v="-1" aria-label="Dịch trái">←</button>
       <button type="button" data-k="dx" data-v="1" aria-label="Dịch phải">→</button>
       <button type="button" data-k="reset" aria-label="Về mặc định">Mặc định</button></div>`;
-  if (downloads) it.el.querySelectorAll('.dl').forEach(b => b.hidden = false);
+  if (canSave()) it.el.querySelectorAll('.dl').forEach(b => b.hidden = false);
 }
 
 $('#list').addEventListener('click', async e => {
@@ -486,7 +486,15 @@ $('#clear').addEventListener('click', () => { items.forEach(i => i.urls.forEach(
 
 // ---------- lưu file ----------
 let downloads = null;
+// Ngoài claude.ai (vd GitHub Pages) thì tải trực tiếp bằng thẻ <a download>
+const standalone = !window.claude;
+const canSave = () => !!downloads || standalone;
 async function save(filename, blob) {
+  if (!downloads) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    return;
+  }
   try { await downloads.save({filename, data: blob}); }
   catch (e) { st('Không lưu được: ' + (e.message||e) + '. Hãy nhấn giữ hoặc chuột phải vào ảnh → Lưu ảnh.', null); }
 }
@@ -495,10 +503,12 @@ $('#dlAll').addEventListener('click', async () => {
   for (const it of items) for (const o of it.outs) z.file(o.fname, o.blob);
   save('anh_the.zip', await z.generateAsync({type:'blob'}));
 });
+const showSave = () => { $('#dlAll').hidden = !window.JSZip; $('#saveHint').style.display = 'none'; document.querySelectorAll('.dl').forEach(b => b.hidden = false); };
 $('#dlAll').hidden = true; $('#saveHint').style.display = 'block';
+if (standalone) showSave();
 (async () => {
   try { downloads = await window.claude?.use?.('downloads'); } catch { downloads = null; }
-  if (downloads && window.JSZip) { $('#dlAll').hidden = false; $('#saveHint').style.display = 'none'; document.querySelectorAll('.dl').forEach(b => b.hidden = false); }
+  if (downloads) showSave();
 })();
 
 init().catch(e => {
