@@ -194,10 +194,10 @@ async function init() {
   st('Đang khởi động…', 1);
   const wasmUrl = URL.createObjectURL(new Blob([wasmBin], {type:'application/wasm'}));
   const fileset = {wasmLoaderPath: base + 'wasm/vision_wasm_internal.js', wasmBinaryPath: wasmUrl};
-  face = await FaceLandmarker.createFromOptions(fileset, {
-    baseOptions:{modelAssetBuffer: faceBuf, delegate:'CPU'}, runningMode:'IMAGE', numFaces:3, minFaceDetectionConfidence:.4});
-  seg = await ImageSegmenter.createFromOptions(fileset, {
-    baseOptions:{modelAssetBuffer: segBuf, delegate:'CPU'}, runningMode:'IMAGE', outputConfidenceMasks:true, outputCategoryMask:false});
+  // CPU: ổn định trên mọi máy (GPU qua WebGL chậm hơn ở nhiều máy yếu/không có card đồ hoạ)
+  const make = (T, buf, o) => T.createFromOptions(fileset, {...o, baseOptions:{modelAssetBuffer: buf, delegate:'CPU'}});
+  face = await make(FaceLandmarker, faceBuf, {runningMode:'IMAGE', numFaces:3, minFaceDetectionConfidence:.4});
+  seg = await make(ImageSegmenter, segBuf, {runningMode:'IMAGE', outputConfidenceMasks:true, outputCategoryMask:false});
   ready = true;
   st('Sẵn sàng. Chọn hoặc thả ảnh vào khung trên.', null);
   pump();
@@ -277,45 +277,56 @@ async function analyse(file) {
   // Vùng làm việc (ROI) quanh đầu-vai trong hệ đã xoay thẳng
   const roiX = faceCx - 1.15*headH0, roiY = fore - .45*faceH - .55*headH0;
   const roiW = 2.3*headH0, roiH = 3.0*headH0;
-  const rs = Math.min(1400, Math.max(roiH, 800)) / roiH;
+  const rs = Math.min(1200, Math.max(roiH, 800)) / roiH;
   const w = Math.round(roiW*rs), h = Math.round(roiH*rs);
   const xf = ctx => { ctx.setTransform(1,0,0,1,0,0); ctx.scale(rs,rs); ctx.translate(-roiX,-roiY); ctx.translate(c.x,c.y); ctx.rotate(-roll); ctx.translate(-c.x,-c.y); };
-  const rc = canvas(w,h), rctx = rc.getContext('2d', {willReadFrequently:true});
+  const rc = canvas(w,h), rctx = rc.getContext('2d');
   rctx.fillStyle = '#808080'; rctx.fillRect(0,0,w,h);
   xf(rctx); rctx.imageSmoothingQuality = 'high'; rctx.drawImage(bmp,0,0);
   const vc = canvas(w,h), vctx = vc.getContext('2d', {willReadFrequently:true});
   xf(vctx); vctx.fillStyle = '#fff'; vctx.fillRect(0,0,W,H);
   bmp.close();
 
-  // Tách nền
-  const sr = seg.segment(rc);
-  const masks = sr.confidenceMasks;
-  const bgc = masks[0].getAsFloat32Array();
-  const mw = masks[0].width, mh = masks[0].height;
-  let alpha = new Float32Array(w*h);
-  if (mw === w && mh === h) for (let i=0; i<w*h; i++) alpha[i] = 1-bgc[i];
-  else for (let y=0; y<h; y++) for (let x=0; x<w; x++) alpha[y*w+x] = 1-bgc[Math.min(mh-1,(y*mh/h)|0)*mw + Math.min(mw-1,(x*mw/w)|0)];
+  // Tách nền: chạy trên bản thu nhỏ (cạnh dài ~640px) cho nhanh, rồi phóng mặt nạ lên
+  const k = Math.min(1, 640/Math.max(w,h));
+  const ws = Math.round(w*k), hs = Math.round(h*k);
+  const rs2 = canvas(ws,hs), sctx = rs2.getContext('2d', {willReadFrequently:true});
+  sctx.imageSmoothingQuality = 'high'; sctx.drawImage(rc,0,0,ws,hs);
+  const sr = seg.segment(rs2);
+  const m0 = sr.confidenceMasks[0];
+  const bgc = m0.getAsFloat32Array(), mw = m0.width, mh = m0.height;
+  const aS = new Float32Array(ws*hs);
+  if (mw === ws && mh === hs) for (let i=0; i<ws*hs; i++) aS[i] = 1-bgc[i];
+  else for (let y=0; y<hs; y++) for (let x=0; x<ws; x++) aS[y*ws+x] = 1-bgc[Math.min(mh-1,(y*mh/hs)|0)*mw + Math.min(mw-1,(x*mw/ws)|0)];
   sr.close?.();
 
-  const img = rctx.getImageData(0,0,w,h), d = img.data;
-  const valid = vctx.getImageData(0,0,w,h).data;
-  const gray = new Float32Array(w*h);
-  for (let i=0; i<w*h; i++) gray[i] = (.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2])/255;
-  const r = Math.max(3, Math.round(w/180));
-  const q = guided(gray, alpha, w, h, r, 2e-3);
-  for (let i=0; i<w*h; i++) {
+  const sd = sctx.getImageData(0,0,ws,hs), d = sd.data;
+  const vS = canvas(ws,hs), vsctx = vS.getContext('2d', {willReadFrequently:true}); vsctx.drawImage(vc,0,0,ws,hs);
+  const validS = vsctx.getImageData(0,0,ws,hs).data;
+  const gray = new Float32Array(ws*hs);
+  for (let i=0; i<ws*hs; i++) gray[i] = (.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2])/255;
+  const q = guided(gray, aS, ws, hs, Math.max(2, Math.round(ws/180)), 2e-3);
+  for (let i=0; i<ws*hs; i++) {
     let a = (q[i]-.12)/.76; a = a<0?0:a>1?1:a;
-    a *= valid[i*4+3]/255;
-    alpha[i] = a; d[i*4+3] = Math.round(a*255);
+    a *= validS[i*4+3]/255;
+    aS[i] = a; d[i*4] = d[i*4+1] = d[i*4+2] = 0; d[i*4+3] = Math.round(a*255);
   }
-  const cut = canvas(w,h); cut.getContext('2d').putImageData(img,0,0);
+  vsctx.putImageData(sd,0,0);
+  // Ảnh cắt nền ở độ phân giải đầy đủ: ảnh ROI × mặt nạ phóng to
+  const cut = canvas(w,h), cctx = cut.getContext('2d');
+  cctx.drawImage(rc,0,0);
+  cctx.globalCompositeOperation = 'destination-in'; cctx.imageSmoothingQuality = 'high';
+  cctx.drawImage(vS,0,0,w,h);
+  // Mặt nạ & vùng hợp lệ tra theo toạ độ ROI đầy đủ
+  const AL = (x,y) => aS[Math.min(hs-1,(y*k)|0)*ws + Math.min(ws-1,(x*k)|0)];
+  const valid = vctx.getImageData(0,0,w,h).data;
 
   // Toạ độ trong ROI (pixel)
   const T = p => ({x:(p.x-roiX)*rs, y:(p.y-roiY)*rs});
   const cx = (faceCx-roiX)*rs, fw = faceW*rs, foreR = (fore-roiY)*rs, chinR = (chin-roiY)*rs, fh = chinR-foreR;
   // Đỉnh đầu: dò từ trán đi lên trong dải giữa mặt
   const x0 = Math.max(0, Math.round(cx-.25*fw)), x1 = Math.min(w, Math.round(cx+.25*fw));
-  const rowOn = y => { let n=0; for (let x=x0; x<x1; x++) if (alpha[y*w+x] > .5) n++; return n/(x1-x0) > .15; };
+  const rowOn = y => { let n=0; for (let x=x0; x<x1; x++) if (AL(x,y) > .5) n++; return n/(x1-x0) > .15; };
   let top = Math.min(h-1, Math.round(foreR));
   while (top > 0 && rowOn(top-1)) top--;
   top = Math.max(top, foreR - .9*fh);
@@ -324,11 +335,11 @@ async function analyse(file) {
   let srcBottom = h-1; const ci = Math.min(w-1, Math.max(0, Math.round(cx)));
   while (srcBottom > 0 && valid[(srcBottom*w+ci)*4+3] < 128) srcBottom--;
   let bodyRow = srcBottom; let bodyCut = false;
-  for (let x=Math.round(cx-fw); x<=Math.round(cx+fw); x++) if (x>=0 && x<w && alpha[Math.max(0,srcBottom-2)*w+x] > .5) { bodyCut = true; break; }
+  for (let x=Math.round(cx-fw); x<=Math.round(cx+fw); x++) if (x>=0 && x<w && AL(x,Math.max(0,srcBottom-2)) > .5) { bodyCut = true; break; }
   // Vai: hàng có bề ngang người rộng hơn 1.6 lần mặt, bên dưới cằm
   let shoulderY = null;
   for (let y=Math.round(chinR); y<=srcBottom; y++) {
-    let l=-1, rr=-1; for (let x=0; x<w; x++) if (alpha[y*w+x]>.5) { if (l<0) l=x; rr=x; }
+    let l=-1, rr=-1; for (let x=0; x<w; x++) if (AL(x,y)>.5) { if (l<0) l=x; rr=x; }
     if (l>=0 && rr-l > 1.6*fw) { shoulderY = y; break; }
   }
   return {cut, w, h, cx, top, chin:chinR, srcBottom, bodyCut, shoulderY, rs, deg: roll ? deg : 0};
