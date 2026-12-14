@@ -119,7 +119,12 @@ body.has #empty{display:none}
 @media(prefers-reduced-motion:reduce){.spin{animation:none}#bar i,#drop{transition:none}}
 footer{background:var(--ink);color:var(--bg);font-size:14px}
 footer .wrap{display:flex;flex-wrap:wrap;gap:8px 24px;padding-block:22px}
-footer p{margin:0;opacity:.85}
+footer .wrap{justify-content:space-between;align-items:flex-start;padding-block:28px}
+footer p{margin:0}
+footer b{font-weight:700}
+.credit{display:grid;gap:6px}
+.copy,.note{opacity:.7;font-size:13px}
+.note{max-width:44ch}
 </style>
 </head>
 <body>
@@ -243,8 +248,11 @@ footer p{margin:0;opacity:.85}
 </main>
 
 <footer><div class="wrap">
-<p>Ảnh của bạn không rời khỏi máy: mọi bước tách nền, căn mặt, làm đẹp đều chạy trong trình duyệt.</p>
-<p>Hỗ trợ JPG, PNG, WEBP.</p>
+<div class="credit">
+<p>Ứng dụng được phát triển bởi <b>Chuyên viên Quản lý hệ thống</b><br>Trường TH, THCS và THPT Tân Phú</p>
+<p class="copy">© 2026 Trường TH, THCS và THPT Tân Phú. Bản quyền đã được bảo hộ.</p>
+</div>
+<p class="note">Ảnh của bạn không rời khỏi máy: mọi bước tách nền, căn mặt, làm đẹp đều chạy trong trình duyệt. Hỗ trợ JPG, PNG, WEBP.</p>
 </div></footer>
 <script>{const l=document.getElementById('list');new MutationObserver(()=>document.body.classList.toggle('has',l.children.length>0)).observe(l,{childList:true})}</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
