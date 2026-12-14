@@ -64,3 +64,9 @@ Tuỳ chọn chính:
 - **độ phân giải gốc thấp**: ảnh bị phóng to, in có thể mờ.
 
 Ảnh gốc tốt nhất: chụp thẳng mặt, thấy rõ hai vai và một phần ngực, đầu không đội mũ.
+
+## Bản web (cho người dùng không cài Python)
+
+Thư mục `web/` là bản chạy hoàn toàn trên trình duyệt (MediaPipe Face Landmarker + Selfie Multiclass
+để tách nền), ảnh không rời máy người dùng. Model được lưu dạng base64 (`*.b64.txt`) để máy chủ
+artifact phục vụ được. Cần trình duyệt có WebGL (Chrome, Edge, Safari, Firefox bản mới).
