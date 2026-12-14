@@ -75,7 +75,6 @@ button:disabled{opacity:.45;cursor:default}
 main.wrap{display:grid;grid-template-columns:320px minmax(0,1fr);gap:28px;padding-block:32px 56px}
 @media(max-width:900px){main.wrap{grid-template-columns:minmax(0,1fr)}}
 aside{background:var(--panel);border-radius:20px;padding:22px;align-self:start;display:grid;gap:22px;box-shadow:0 1px 0 var(--line),0 8px 24px #0e16300d}
-@media(min-width:901px){aside{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}}
 aside > h2{font-size:20px}
 aside section h3{font-size:15px;font-weight:600;margin-bottom:10px}
 aside section + section{border-top:1px solid var(--line);padding-top:18px}
@@ -199,6 +198,15 @@ footer b{font-weight:700}
     <div class="opts" id="sizes"></div>
   </section>
   <section>
+    <h3>Chất lượng ảnh</h3>
+    <div class="opts" id="dpis">
+      <label class="chip"><input type="radio" name="dpi" value="600" checked>600 DPI · giữ nét gốc</label>
+      <label class="chip"><input type="radio" name="dpi" value="300">300 DPI</label>
+    </div>
+    <div class="opts" style="margin-top:8px"><label class="chip"><input type="checkbox" id="sharp" checked>Tăng nét nhẹ</label></div>
+    <p class="small">Lấy điểm ảnh từ ảnh gốc, chỉ co giãn một lần nên không bị mờ. 600 DPI: 3x4 = 709×945 px, 4x6 = 945×1417 px.</p>
+  </section>
+  <section>
     <h3>Màu nền</h3>
     <div class="opts" id="bgs"></div>
   </section>
@@ -211,15 +219,6 @@ footer b{font-weight:700}
     <h3>Cỡ đầu trong khung</h3>
     <div class="range"><input type="range" id="headAdj" min="-10" max="10" step="1" value="0" aria-label="Cỡ đầu"><output id="headOut">Chuẩn</output></div>
     <p class="small">Sang phải: đầu to hơn. Sang trái: thấy nhiều vai hơn.</p>
-  </section>
-  <section>
-    <h3>Độ nét</h3>
-    <div class="opts" id="dpis">
-      <label class="chip"><input type="radio" name="dpi" value="600" checked>600 DPI</label>
-      <label class="chip"><input type="radio" name="dpi" value="300">300 DPI</label>
-      <label class="chip"><input type="checkbox" id="sharp" checked>Tăng nét nhẹ</label>
-    </div>
-    <p class="small">600 DPI: ảnh 3x4 = 709×945 px, 4x6 = 945×1417 px.</p>
   </section>
   <section>
     <h3>Trang in</h3>
