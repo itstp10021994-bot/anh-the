@@ -21,7 +21,7 @@ from pathlib import Path
 
 import gradio as gr
 
-from anh_the import IMAGE_EXTS, SPECS, Options, Processor
+from anh_the import IMAGE_EXTS, SPECS, Options, Processor, zip_name
 
 BGS = {"Trắng": (255, 255, 255), "Xanh": (64, 140, 220), "Xám nhạt": (236, 238, 240)}
 MODELS = {"Chuẩn (U2Net, viền đẹp hơn)": "u2net_human_seg", "Nhanh (MediaPipe)": "mediapipe"}
@@ -67,8 +67,9 @@ def iter_inputs(in_dir: Path):
     for f in sorted(in_dir.iterdir()):
         if f.suffix.lower() == ".zip":
             with zipfile.ZipFile(f) as z:
-                for n in sorted(x for x in z.namelist() if is_image(x)):
-                    yield n, z.read(n)
+                for zi in sorted(z.infolist(), key=zip_name):
+                    if is_image(zip_name(zi)):
+                        yield zip_name(zi), z.read(zi)
         elif is_image(f.name):
             yield f.name, f.read_bytes()
 
@@ -110,9 +111,11 @@ def process_job(jid: str) -> None:
     part = d / "anh_the.zip.part"
     with zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as z:
         for i, (name, data) in enumerate(iter_inputs(d / "input"), 1):
-            stem = Path(name).with_suffix("").as_posix().replace("/", "_")
+            stem = Path(name).with_suffix("").as_posix()
+            base, k = stem, 1
             while stem in used:
-                stem += "_"
+                k += 1
+                stem = f"{base} ({k})"
             used.add(stem)
             try:
                 outs, warns, preview = proc.process(data, stem, opt)
@@ -124,7 +127,7 @@ def process_job(jid: str) -> None:
                 if preview is not None and i <= 40:
                     t = preview.copy()
                     t.thumbnail((400, 600))
-                    t.save(prev / f"{i:04d}_{'w' if real else 'o'}_{stem[:60]}.jpg", quality=88)
+                    t.save(prev / f"{i:04d}_{'w' if real else 'o'}_{Path(stem).name[:60]}.jpg", quality=88)
                 ok += 1
             except Exception as e:  # noqa: BLE001
                 bad += 1

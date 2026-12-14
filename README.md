@@ -35,6 +35,9 @@ Xử lý cả thư mục, xuất cả 3x4 và 4x6 (mặc định):
 python anh_the.py anh_goc/ -o ket_qua/
 ```
 
+Ảnh xuất ra **giữ nguyên tên ảnh gốc**, chia theo thư mục cỡ ảnh: `ket_qua/3x4/Nguyễn Văn A.jpg`,
+`ket_qua/4x6/Nguyễn Văn A.jpg`, trang in ở `trang_in_3x4/`… Bản web, Kaggle và Hugging Face cũng xếp như vậy.
+
 Chỉ 4x6, kèm trang in 10x15 cm xếp nhiều ảnh và ảnh debug đánh dấu mặt/vai:
 
 ```bash

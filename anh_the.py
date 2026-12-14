@@ -41,6 +41,17 @@ MODEL_URLS = {
     "selfie_multiclass_256x256.tflite": MP_BASE
     + "image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite",
 }
+def zip_name(info) -> str:
+    """Tên tệp trong zip, sửa lỗi phông tiếng Việt khi zip không đánh dấu UTF-8 (zip từ Windows)."""
+    n = info.filename
+    if not info.flag_bits & 0x800:
+        try:
+            n = n.encode("cp437").decode("utf-8")
+        except UnicodeError:
+            pass
+    return n
+
+
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif"}
 
 
@@ -460,10 +471,10 @@ class Processor:
         for size in opt.sizes:
             img, w = render(a, SPECS[size], opt)
             warns += [x for x in w if x not in warns]
-            outs.append((f"{stem}_{size}.jpg", jpeg_bytes(img, opt.dpi)))
+            outs.append((f"{size}/{stem}.jpg", jpeg_bytes(img, opt.dpi)))
             preview = preview or img
             if opt.sheet:
-                outs.append((f"{stem}_{size}_trang_in_10x15.jpg", jpeg_bytes(make_sheet(img, opt.dpi), opt.dpi)))
+                outs.append((f"trang_in_{size}/{stem}.jpg", jpeg_bytes(make_sheet(img, opt.dpi), opt.dpi)))
         return outs, warns, preview
 
     def close(self):
@@ -525,7 +536,9 @@ def main(argv: list[str] | None = None) -> int:
         try:
             outs, warns, _ = proc.process(f, f.stem, opt)
             for name, data in outs:
-                (out_dir / name).write_bytes(data)
+                dst = out_dir / name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(data)
             print(f"  -> {len(outs)} ảnh" + "".join(f"\n     ! {w}" for w in warns), flush=True)
             ok += 1
         except Exception as e:  # noqa: BLE001
