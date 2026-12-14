@@ -50,6 +50,7 @@ button:disabled{opacity:.45;cursor:default}
 #bar i{display:block;height:100%;width:0;background:var(--red);transition:width .2s}
 #toolbar{display:none;flex-wrap:wrap;gap:10px;align-items:center;margin-top:20px}
 #toolbar.on{display:flex}
+#list.only .card:not([data-flag="1"]){display:none}
 #list{display:grid;gap:18px;margin-top:18px}
 .card{border:1.5px solid var(--line);background:var(--card)}
 .card .top{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:12px 16px;border-bottom:1.5px solid var(--line)}
@@ -123,19 +124,23 @@ button:disabled{opacity:.45;cursor:default}
   <div id="drop" tabindex="0" role="button" aria-label="Chọn ảnh">
     <div>
       <h2>Thả ảnh chân dung vào đây</h2>
-      <p>Chọn được nhiều ảnh cùng lúc. Nên chụp thẳng mặt, thấy rõ hai vai.</p>
+      <p>Chọn được nhiều ảnh hoặc cả thư mục (hàng trăm ảnh). Nên chụp thẳng mặt, thấy rõ hai vai.</p>
       <div class="row">
         <button id="pick" type="button" class="red">Chọn ảnh</button>
+        <button id="pickDir" type="button" class="ghost">Chọn cả thư mục</button>
         <button id="sample" type="button" class="ghost">Thử ảnh mẫu</button>
       </div>
     </div>
   </div>
   <input type="file" id="file" accept="image/*" multiple hidden>
+  <input type="file" id="folder" webkitdirectory multiple hidden>
   <div id="status"><span id="stTxt">Đang tải bộ nhận diện…</span><div id="bar"><i></i></div></div>
 
   <div id="toolbar">
     <button id="dlAll" type="button" class="red">Tải tất cả (.zip)</button>
+    <button id="saveDir" type="button" class="ghost" hidden>Lưu thẳng vào thư mục…</button>
     <button id="clear" type="button" class="ghost">Xoá danh sách</button>
+    <label class="chip"><input type="checkbox" id="onlyFlag">Chỉ xem ảnh lỗi/cảnh báo</label>
     <p class="small" id="saveHint">Để lưu ảnh: nhấn giữ ảnh (điện thoại) hoặc chuột phải → Lưu ảnh.</p>
   </div>
   <div id="list"></div>
@@ -283,6 +288,8 @@ async function analyse(file) {
   const ds = Math.min(1, 1280/Math.max(W,H));
   const det = canvas(Math.round(W*ds), Math.round(H*ds));
   det.getContext('2d').drawImage(bmp, 0, 0, det.width, det.height);
+  const tc = canvas(Math.round(det.width*160/det.height), 160); tc.getContext('2d').drawImage(det, 0, 0, tc.width, tc.height);
+  const thumb = await new Promise(r => tc.toBlob(r, 'image/jpeg', .8));
   const fr = face.detect(det);
   if (!fr.faceLandmarks?.length) throw new Error('Không tìm thấy khuôn mặt. Hãy dùng ảnh chụp thẳng mặt, rõ nét.');
   let best = null, bestA = -1;
@@ -414,7 +421,7 @@ async function analyse(file) {
     let l=-1, rr=-1; for (let x=0; x<w; x++) if (AL(x,y)>.5) { if (l<0) l=x; rr=x; }
     if (l>=0 && rr-l > 1.6*fw) { shoulderY = y; break; }
   }
-  return {cut, skin, w, h, cx, top, chin:chinR, srcBottom, bodyCut, shoulderY, rs, deg: roll ? deg : 0};
+  return {thumb, cut, skin, w, h, cx, top, chin:chinR, srcBottom, bodyCut, shoulderY, rs, deg: roll ? deg : 0};
 }
 
 // ---------- dựng ảnh đầu ra ----------
@@ -531,11 +538,11 @@ const opts = () => ({
 
 function addFiles(files) {
   for (const f of files) {
-    if (!f.type.startsWith('image/')) continue;
+    if (!f.type.startsWith('image/') && !/\.(jpe?g|png|webp|heic|heif|bmp)$/i.test(f.name)) continue;
     const it = {id: ++uid, file:f, name: f.name.replace(/\.[^.]+$/, ''), adj:{zoom:0, dx:0, dy:0}, outs:[], urls:[]};
     const el = document.createElement('article'); el.className = 'card'; el.id = 'c'+it.id;
     el.innerHTML = `<div class="top"><h3>${esc(f.name)}</h3><div class="spin" aria-label="Đang xử lý"></div></div><p class="small cst" style="padding:12px 16px">${ready ? 'Đang chờ xử lý…' : esc($('#stTxt').textContent)}</p>`;
-    $('#list').prepend(el); it.el = el; items.push(it); queue.push(it);
+    $('#list').append(el); it.el = el; items.push(it); queue.push(it);
     if (initError) failCard(it, initError);
   }
   $('#toolbar').classList.toggle('on', items.length > 0);
@@ -546,20 +553,34 @@ function failCard(it, msg) {
   const i = queue.indexOf(it); if (i >= 0) queue.splice(i, 1);
   it.el.innerHTML = `<div class="top"><h3>${esc(it.file.name)}</h3></div><p class="err">${esc(msg)}</p>`;
 }
-let busy = false;
+// Chỉ giữ dữ liệu nặng (ảnh cắt nền độ phân giải cao) của vài ảnh gần nhất để không tràn bộ nhớ khi làm hàng loạt
+const KEEP = 12, heavy = [];
+function keepHeavy(it) {
+  const i = heavy.indexOf(it); if (i >= 0) heavy.splice(i, 1);
+  heavy.push(it);
+  while (heavy.length > KEEP) { const old = heavy.shift(); if (old.a) { old.a.cut = old.a.skin = null; } }
+}
+async function ensureA(it) {
+  if (!it.a || !it.a.cut) it.a = await withTimeout(analyse(it.file), 120000, 'Xử lý ảnh');
+  keepHeavy(it);
+}
+let busy = false, t0 = 0, nDone = 0;
 async function pump() {
   if (!ready || busy || !queue.length) return;
-  busy = true;
+  busy = true; t0 = performance.now(); nDone = 0;
   while (queue.length) {
     const it = queue.shift();
-    const done = items.length - queue.length;
-    st(`Đang xử lý ${done}/${items.length}: ${it.file.name}`, (done-1)/items.length);
-    await new Promise(r => setTimeout(r, 30));
+    const pos = items.length - queue.length;
+    const eta = nDone ? (performance.now()-t0)/nDone*(queue.length+1)/1000 : 0;
+    st(`Đang xử lý ${pos}/${items.length}: ${it.file.name}${eta > 20 ? ' · còn khoảng ' + (eta >= 90 ? Math.round(eta/60) + ' phút' : Math.round(eta) + ' giây') : ''}`, (pos-1)/items.length);
+    await new Promise(r => setTimeout(r, 0));
     const cs = it.el.querySelector('.cst'); if (cs) cs.textContent = 'Đang xử lý…';
-    try { it.a = await withTimeout(analyse(it.file), 120000, 'Xử lý ảnh'); await draw(it); }
-    catch (e) { it.el.innerHTML = `<div class="top"><h3>${esc(it.file.name)}</h3></div><p class="err">${esc(e.message||e)}</p>`; }
+    try { await ensureA(it); await draw(it); it.err = null; }
+    catch (e) { it.err = String(e.message||e); it.a = null; it.el.dataset.flag = '1'; it.el.innerHTML = `<div class="top"><h3>${esc(it.file.name)}</h3><button type="button" class="ghost rm">Xoá</button></div><p class="err">${esc(it.err)}</p>`; }
+    nDone++;
   }
-  st(`Xong ${items.filter(i=>i.a).length}/${items.length} ảnh.`, null);
+  const ok = items.filter(i => i.a).length, bad = items.filter(i => i.err).length, warn = items.filter(i => i.a && i.el.dataset.flag === '1').length;
+  st(`Xong ${ok}/${items.length} ảnh${bad ? ' · ' + bad + ' lỗi' : ''}${warn ? ' · ' + warn + ' có cảnh báo' : ''}.${dirHandle ? ' Đã lưu vào thư mục.' : ''}`, null);
   busy = false;
 }
 
@@ -574,15 +595,17 @@ async function draw(it) {
     const blob = await toJpeg(r.cv); const url = URL.createObjectURL(blob); it.urls.push(url);
     const fname = `${it.name}_${spec.id}.jpg`;
     it.outs.push({fname, blob});
-    figs.push(`<figure><img src="${url}" alt="Ảnh ${esc(spec.id)}"><figcaption><b>${esc(spec.id)}</b> · ${r.outW}×${r.outH}px <button type="button" class="ghost dl" data-i="${it.outs.length-1}" hidden>Tải</button></figcaption></figure>`);
+    figs.push(`<figure><img src="${url}" loading="lazy" decoding="async" alt="Ảnh ${esc(spec.id)}"><figcaption><b>${esc(spec.id)}</b> · ${r.outW}×${r.outH}px <button type="button" class="ghost dl" data-i="${it.outs.length-1}" hidden>Tải</button></figcaption></figure>`);
     if (o.sheet) {
       const sh = sheet(r.cv); const sb = await toJpeg(sh.cv); const su = URL.createObjectURL(sb); it.urls.push(su);
       it.outs.push({fname:`${it.name}_${spec.id}_trang_in_10x15.jpg`, blob:sb});
-      figs.push(`<figure><img src="${su}" alt="Trang in ${esc(spec.id)}"><figcaption><b>Trang in ${esc(spec.id)}</b> · ${sh.n} ảnh <button type="button" class="ghost dl" data-i="${it.outs.length-1}" hidden>Tải</button></figcaption></figure>`);
+      figs.push(`<figure><img src="${su}" loading="lazy" decoding="async" alt="Trang in ${esc(spec.id)}"><figcaption><b>Trang in ${esc(spec.id)}</b> · ${sh.n} ảnh <button type="button" class="ghost dl" data-i="${it.outs.length-1}" hidden>Tải</button></figcaption></figure>`);
     }
   }
   if (!o.sizes.length) figs.push('<p class="small">Chọn ít nhất một kích thước ở cột bên.</p>');
-  const srcUrl = URL.createObjectURL(it.file); it.urls.push(srcUrl);
+  const srcUrl = URL.createObjectURL(it.a.thumb); it.urls.push(srcUrl);
+  const flagged = [...warns].some(w => !w.startsWith('Đã xoay'));
+  it.el.dataset.flag = flagged ? '1' : '';
   it.el.innerHTML = `<div class="top"><h3>${esc(it.file.name)}</h3><button type="button" class="ghost rm">Xoá</button></div>
     <div class="body"><figure class="src"><img src="${srcUrl}" alt="Ảnh gốc"><figcaption>Ảnh gốc</figcaption></figure>${figs.join('')}</div>
     ${warns.size ? `<ul class="warn">${[...warns].map(w=>`<li>${esc(w)}</li>`).join('')}</ul>` : ''}
@@ -595,21 +618,29 @@ async function draw(it) {
       <button type="button" data-k="dx" data-v="1" aria-label="Dịch phải">→</button>
       <button type="button" data-k="reset" aria-label="Về mặc định">Mặc định</button></div>`;
   if (canSave()) it.el.querySelectorAll('.dl').forEach(b => b.hidden = false);
+  if (dirHandle) await writeOuts(it);
 }
 
 $('#list').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   const card = b.closest('.card'); const it = items.find(i => 'c'+i.id === card.id); if (!it) return;
-  if (b.classList.contains('rm')) { it.urls.forEach(u => URL.revokeObjectURL(u)); card.remove(); items.splice(items.indexOf(it),1); $('#toolbar').classList.toggle('on', items.length>0); return; }
+  if (b.classList.contains('rm')) { it.urls.forEach(u => URL.revokeObjectURL(u)); card.remove(); items.splice(items.indexOf(it),1); const q = queue.indexOf(it); if (q >= 0) queue.splice(q,1); const h = heavy.indexOf(it); if (h >= 0) heavy.splice(h,1); $('#toolbar').classList.toggle('on', items.length>0); return; }
   if (b.classList.contains('dl')) { const o = it.outs[+b.dataset.i]; save(o.fname, o.blob); return; }
-  if (!it.a) return;
+  if (!it.a || !b.dataset.k) return;
   if (b.dataset.k === 'reset') it.adj = {zoom:0, dx:0, dy:0};
-  else if (b.dataset.k) it.adj[b.dataset.k] += +b.dataset.v;
+  else it.adj[b.dataset.k] += +b.dataset.v;
+  if (!it.a.cut) { b.disabled = true; try { await ensureA(it); } finally { b.disabled = false; } }
+  else keepHeavy(it);
   await draw(it);
 });
 
 let redrawT;
-const redrawAll = () => { clearTimeout(redrawT); redrawT = setTimeout(async () => { for (const it of items) if (it.a) await draw(it); }, 120); };
+const redrawAll = () => { clearTimeout(redrawT); redrawT = setTimeout(() => {
+  for (const it of items) if (it.a && !queue.includes(it)) queue.push(it);
+  // ảnh còn dữ liệu trong bộ nhớ làm trước cho nhanh
+  queue.sort((x, y) => (y.a?.cut ? 1 : 0) - (x.a?.cut ? 1 : 0));
+  pump();
+}, 250); };
 $('aside').addEventListener('change', redrawAll);
 $('#beauty').addEventListener('input', e => { $('#beautyOut').textContent = e.target.value + '%'; redrawAll(); });
 $('#headAdj').addEventListener('input', e => { const v = +e.target.value; $('#headOut').textContent = v ? (v>0?'+':'')+v*2+'%' : 'Chuẩn'; redrawAll(); });
@@ -628,7 +659,11 @@ $('#sample').addEventListener('click', async e => {
   const r = await fetch(new URL('mau.jpg', document.baseURI)); const b = await r.blob();
   addFiles([new File([b], 'anh_mau.jpg', {type:'image/jpeg'})]);
 });
-$('#clear').addEventListener('click', () => { items.forEach(i => i.urls.forEach(u => URL.revokeObjectURL(u))); items.length = 0; queue.length = 0; $('#list').innerHTML = ''; $('#toolbar').classList.remove('on'); });
+const folderIn = $('#folder');
+$('#pickDir').addEventListener('click', e => { e.stopPropagation(); folderIn.click(); });
+folderIn.addEventListener('change', () => { addFiles([...folderIn.files].sort((a,b) => (a.webkitRelativePath||a.name).localeCompare(b.webkitRelativePath||b.name, 'vi', {numeric:true}))); folderIn.value = ''; });
+$('#onlyFlag').addEventListener('change', e => $('#list').classList.toggle('only', e.target.checked));
+$('#clear').addEventListener('click', () => { heavy.length = 0; items.forEach(i => i.urls.forEach(u => URL.revokeObjectURL(u))); items.length = 0; queue.length = 0; $('#list').innerHTML = ''; $('#toolbar').classList.remove('on'); });
 
 // ---------- lưu file ----------
 let downloads = null;
@@ -644,14 +679,38 @@ async function save(filename, blob) {
   try { await downloads.save({filename, data: blob}); }
   catch (e) { st('Không lưu được: ' + (e.message||e) + '. Hãy nhấn giữ hoặc chuột phải vào ảnh → Lưu ảnh.', null); }
 }
+// Ghi thẳng vào thư mục trên máy (Chrome/Edge máy tính): tiện nhất cho hàng trăm ảnh
+let dirHandle = null;
+async function writeOuts(it) {
+  try {
+    for (const o of it.outs) {
+      const fh = await dirHandle.getFileHandle(o.fname, {create: true});
+      const w = await fh.createWritable(); await w.write(o.blob); await w.close();
+    }
+  } catch (e) { st('Không ghi được vào thư mục: ' + (e.message||e), null); dirHandle = null; }
+}
+$('#saveDir').addEventListener('click', async () => {
+  try { dirHandle = await window.showDirectoryPicker({mode: 'readwrite'}); } catch { return; }
+  $('#saveDir').textContent = 'Đang lưu vào: ' + dirHandle.name;
+  for (const it of items) if (it.a && it.outs.length) await writeOuts(it);
+  st(`Đã lưu các ảnh xong vào thư mục "${dirHandle.name}". Ảnh xử lý tiếp sẽ tự lưu vào đó.`, null);
+});
+// Tải zip theo từng phần 200 ảnh để không tràn bộ nhớ
 $('#dlAll').addEventListener('click', async () => {
-  const z = new JSZip();
-  for (const it of items) for (const o of it.outs) z.file(o.fname, o.blob);
-  save('anh_the.zip', await z.generateAsync({type:'blob'}));
+  const done = items.filter(i => i.a && i.outs.length), PART = 200, parts = Math.ceil(done.length / PART);
+  for (let p = 0; p < parts; p++) {
+    const z = new JSZip();
+    for (const it of done.slice(p*PART, (p+1)*PART)) for (const o of it.outs) z.file(o.fname, o.blob);
+    st(`Đang nén ${parts > 1 ? `phần ${p+1}/${parts}` : 'tệp zip'}…`, null);
+    const blob = await z.generateAsync({type:'blob', compression:'STORE'});
+    await save(parts > 1 ? `anh_the_phan${p+1}.zip` : 'anh_the.zip', blob);
+  }
+  st(`Đã tạo ${parts} tệp zip.`, null);
 });
 const showSave = () => { $('#dlAll').hidden = !window.JSZip; $('#saveHint').style.display = 'none'; document.querySelectorAll('.dl').forEach(b => b.hidden = false); };
 $('#dlAll').hidden = true; $('#saveHint').style.display = 'block';
 if (standalone) showSave();
+if (standalone && window.showDirectoryPicker) $('#saveDir').hidden = false;
 (async () => {
   try { downloads = await window.claude?.use?.('downloads'); } catch { downloads = null; }
   if (downloads) showSave();
