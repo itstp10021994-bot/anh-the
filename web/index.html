@@ -4,137 +4,232 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ảnh thẻ tự động</title>
-<meta name="claude:search" content="Công cụ làm ảnh thẻ trên trình duyệt: thả ảnh chân dung vào, công cụ tự tách nền, đặt lên nền trắng, nhận diện khuôn mặt và vai rồi cắt đúng cỡ 3x4, 4x6, 2x3 hoặc hộ chiếu 3.5x4.5. Có trang in 10x15 cm xếp nhiều ảnh. Giao diện bảng điều khiển sáng màu thép, ảnh xử lý ngay trên máy người dùng. Còn gọi là ảnh hộ chiếu, ID photo maker, passport photo.">
+<meta name="claude:search" content="Công cụ làm ảnh thẻ trên trình duyệt: thả ảnh chân dung vào, công cụ tự tách nền, đặt lên nền trắng, nhận diện khuôn mặt và vai rồi cắt đúng cỡ 3x4, 4x6, 2x3 hoặc hộ chiếu 3.5x4.5, có làm đẹp da và trang in 10x15 cm. Giao diện dải màu xanh dương với hình minh hoạ ảnh gốc biến thành ảnh thẻ, xử lý hàng loạt ngay trên máy người dùng. Còn gọi là ảnh hộ chiếu, ID photo maker, passport photo.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;
---bg:light-dark(#ffffff,#16191c);--panel:light-dark(#d5dbe0,#22272c);--ink:light-dark(#0b0d0f,#eef1f3);
---muted:light-dark(#4a535b,#a3adb5);--line:light-dark(#b7c0c8,#39414a);--red:#e8251a;--card:light-dark(#ffffff,#1c2024)}
+--blue:#1f5eff;--deep:light-dark(#1f5eff,#1544c7);--coral:#ff5b3a;
+--bg:light-dark(#f4f6fb,#0b1022);--card:light-dark(#ffffff,#131a33);--panel:light-dark(#ffffff,#131a33);
+--ink:light-dark(#0e1630,#eef1fa);--muted:light-dark(#56607a,#a2abc4);--line:light-dark(#dde2ee,#26304f);--soft:light-dark(#eaf0ff,#1a2346)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
-h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;font-weight:700;line-height:1.05;margin:0}
-header{background:#0b0d0f;color:#fff}
-.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
-header .wrap{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;padding-block:22px}
-header h1{font-size:clamp(28px,5vw,44px)}
-header p{margin:0;color:#c3cbd2;max-width:60ch}
-header b{color:#fff}
-main.wrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:24px;padding-block:24px 60px}
-@media(max-width:860px){main.wrap{grid-template-columns:minmax(0,1fr)}}
-aside{background:var(--panel);padding:20px;align-self:start;display:grid;gap:20px}
-@media(min-width:861px){aside{position:sticky;top:16px}}
-aside h2{font-size:15px;font-family:Inter,sans-serif;font-weight:600;margin-bottom:8px}
-.opts{display:flex;flex-wrap:wrap;gap:8px}
-.chip{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font:500 15px Inter,sans-serif;cursor:pointer;border-radius:4px}
-.chip input{position:absolute;opacity:0;pointer-events:none}
-.chip:has(input:checked){border-color:var(--ink);background:var(--ink);color:var(--bg)}
-.chip:has(input:focus-visible),button:focus-visible,input[type=range]:focus-visible{outline:3px solid var(--red);outline-offset:2px}
-.sw{width:18px;height:18px;border:1px solid #0003;border-radius:3px}
-.range{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center}
-.range input{width:100%;accent-color:var(--red);height:44px}
-.range output{font-weight:600;font-variant-numeric:tabular-nums}
-.small{font-size:13px;color:var(--muted);margin:0}
-button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 16px;border:0;border-radius:4px;cursor:pointer;background:var(--ink);color:var(--bg)}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Be Vietnam Pro",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{line-height:1.1;margin:0;font-weight:700}
+img{max-width:100%}
+.wrap{max-width:1240px;margin:0 auto;padding-inline:max(20px,env(safe-area-inset-left,0px))}
+
+/* hero */
+.hero{background:var(--deep);color:#fff;position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;inset:auto -10% -60% 40%;height:120%;background:radial-gradient(closest-side,#ffffff22,transparent);pointer-events:none}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:24px 48px;align-items:center;padding-block:28px 44px;position:relative;z-index:1}
+nav{grid-column:1/-1;display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px}
+nav svg{flex:none}
+@media(max-width:520px){nav span{display:none}}
+nav span{margin-left:auto;font-weight:500;font-size:14px;color:#dbe4ff}
+.hero h1{font-size:clamp(34px,5vw,54px);font-weight:800;letter-spacing:-.02em;line-height:1.05}
+.lead{font-size:18px;color:#e3eaff;margin:14px 0 24px;max-width:46ch}
+.art{width:100%;height:auto;display:block}
+@media(max-width:860px){.hero .wrap{grid-template-columns:minmax(0,1fr)}.art{max-width:440px;margin:0 auto;order:-1}nav{order:-2}}
+body.has .art{display:none}
+body.has .hero .wrap{grid-template-columns:minmax(0,1fr);padding-block:20px 28px}
+body.has .lead{display:none}
+body.has .hero h1{font-size:clamp(26px,3.4vw,34px);margin-bottom:16px}
+
+#drop{background:#fff;color:#0e1630;border-radius:20px;padding:24px;cursor:pointer;box-shadow:0 18px 40px #0a1a6040;outline:3px dashed transparent;outline-offset:-10px;transition:outline-color .15s}
+#drop.over{outline-color:var(--coral)}
+#drop h2{font-size:20px;margin-bottom:4px}
+#drop p{margin:0 0 16px;color:#56607a;font-size:15px}
+#drop .row{display:flex;flex-wrap:wrap;gap:10px}
+#drop .ghost{color:#0e1630;border-color:#dde2ee}
+#status{display:flex;align-items:center;gap:12px;margin-top:16px;font-size:14px;color:#56607a;min-height:22px}
+#stTxt{flex:1}
+#bar{flex:0 1 180px;height:8px;background:#eaf0ff;border-radius:8px;overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:var(--coral);border-radius:8px;transition:width .2s}
+
+/* controls */
+button{font:600 15px "Be Vietnam Pro",sans-serif;min-height:46px;padding:0 20px;border:0;border-radius:12px;cursor:pointer;background:var(--ink);color:var(--bg)}
+button.red{background:var(--coral);color:#fff}
+button.red:hover{background:#f0482a}
 button.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
-button.red{background:var(--red);color:#fff}
+button.ghost:hover{border-color:var(--blue)}
 button:disabled{opacity:.45;cursor:default}
-#drop{border:2px dashed var(--line);background:var(--panel);min-height:220px;display:grid;place-items:center;text-align:center;padding:24px;cursor:pointer;transition:border-color .15s}
-#drop.over{border-color:var(--red)}
-#drop h2{font-size:clamp(24px,3.4vw,34px);margin-bottom:10px}
-#drop p{margin:0 0 14px;color:var(--muted)}
-#drop .row{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
-#status{display:flex;align-items:center;gap:12px;margin:16px 0 0;font-weight:500;min-height:24px}
-#bar{flex:1;height:6px;background:var(--panel);max-width:320px}
-#bar i{display:block;height:100%;width:0;background:var(--red);transition:width .2s}
-#toolbar{display:none;flex-wrap:wrap;gap:10px;align-items:center;margin-top:20px}
+:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+.chip{position:relative;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font:500 15px "Be Vietnam Pro",sans-serif;cursor:pointer;border-radius:12px}
+.chip input{position:absolute;opacity:0;pointer-events:none}
+.chip:hover{border-color:var(--blue)}
+.chip:has(input:checked){border-color:var(--blue);background:var(--blue);color:#fff}
+.chip:has(input:focus-visible){outline:3px solid var(--coral);outline-offset:2px}
+.sw{width:18px;height:18px;border-radius:50%;box-shadow:0 0 0 1.5px #0002 inset,0 0 0 2px #fff}
+.opts{display:flex;flex-wrap:wrap;gap:8px}
+.range{display:grid;grid-template-columns:minmax(0,1fr) 4.5em;gap:10px;align-items:center}
+.range input{width:100%;accent-color:var(--blue);height:44px}
+.range output{font-weight:700;color:var(--blue);text-align:right;font-variant-numeric:tabular-nums}
+:root[data-theme=dark] .range output{color:#8fb0ff}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .range output{color:#8fb0ff}}
+.small{font-size:13px;color:var(--muted);margin:6px 0 0}
+
+/* layout */
+main.wrap{display:grid;grid-template-columns:320px minmax(0,1fr);gap:28px;padding-block:32px 56px}
+@media(max-width:900px){main.wrap{grid-template-columns:minmax(0,1fr)}}
+aside{background:var(--panel);border-radius:20px;padding:22px;align-self:start;display:grid;gap:22px;box-shadow:0 1px 0 var(--line),0 8px 24px #0e16300d}
+@media(min-width:901px){aside{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}}
+aside > h2{font-size:20px}
+aside section h3{font-size:15px;font-weight:600;margin-bottom:10px}
+aside section + section{border-top:1px solid var(--line);padding-top:18px}
+
+#results > h2{font-size:24px;margin-bottom:4px}
+#empty{background:var(--card);border-radius:20px;padding:28px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:24px}
+body.has #empty{display:none}
+#empty div b{display:block;font-size:17px;margin:12px 0 4px}
+#empty div p{margin:0;font-size:14px;color:var(--muted)}
+.ic{width:44px;height:44px;border-radius:12px;background:var(--soft);display:grid;place-items:center;color:var(--blue)}
+:root[data-theme=dark] .ic{color:#8fb0ff}
+
+#toolbar{display:none;flex-wrap:wrap;gap:10px;align-items:center;background:var(--card);border-radius:16px;padding:12px;position:sticky;top:8px;z-index:5;box-shadow:0 8px 24px #0e16301a}
 #toolbar.on{display:flex}
+#toolbar .chip{margin-left:auto}
+#saveHint{display:none;flex-basis:100%}
 #list.only .card:not([data-flag="1"]){display:none}
 #list{display:grid;gap:18px;margin-top:18px}
-.card{border:1.5px solid var(--line);background:var(--card)}
-.card .top{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:12px 16px;border-bottom:1.5px solid var(--line)}
-.card .top h3{font-size:17px;font-family:Inter,sans-serif;font-weight:600;flex:1;overflow-wrap:anywhere}
-.card .body{display:flex;flex-wrap:wrap;gap:20px;padding:16px;align-items:flex-end}
-.card figure{margin:0;display:grid;gap:6px;justify-items:start}
-.card figure img{display:block;height:220px;width:auto;background:#fff;box-shadow:0 0 0 1px var(--line)}
-.card figure.src img{height:150px;opacity:.9}
-.card figcaption{font-size:13px;color:var(--muted)}
+.card{background:var(--card);border-radius:20px;overflow:hidden;box-shadow:0 1px 0 var(--line),0 8px 24px #0e16300d}
+.card .top{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
+.card .top h3{font-size:16px;font-weight:600;flex:1;overflow-wrap:anywhere}
+.card .top .ghost{min-height:38px;padding:0 14px;font-size:14px}
+.card .body{display:flex;flex-wrap:wrap;gap:22px;padding:18px;align-items:flex-end}
+.card figure{margin:0;display:grid;gap:8px;justify-items:start}
+.card figure img{display:block;height:230px;width:auto;background:#fff;border-radius:6px;box-shadow:0 0 0 1px var(--line),0 10px 24px #0e16301f}
+.card figure.src img{height:150px;opacity:.85;box-shadow:0 0 0 1px var(--line)}
+.card figcaption{font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .card figcaption b{color:var(--ink)}
-.warn{margin:0;padding:0 16px 14px;list-style:none;display:grid;gap:4px}
-.warn li{font-size:14px;color:var(--ink);padding-left:16px;position:relative}
-.warn li::before{content:"";position:absolute;left:0;top:.55em;width:8px;height:8px;background:var(--red)}
-.adj{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:0 16px 16px}
+.card figcaption .ghost{min-height:36px;padding:0 14px;font-size:13px;border-color:var(--blue);color:var(--blue)}
+:root[data-theme=dark] .card figcaption .ghost{color:#8fb0ff}
+.warn{margin:0 18px 14px;padding:10px 14px;list-style:none;display:grid;gap:4px;background:light-dark(#fff3ef,#2a1a1f);border-radius:12px}
+.warn li{font-size:14px;padding-left:18px;position:relative}
+.warn li::before{content:"";position:absolute;left:0;top:.5em;width:8px;height:8px;border-radius:50%;background:var(--coral)}
+.adj{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:0 18px 18px}
 .adj span{font-size:13px;color:var(--muted);margin-right:4px}
-.adj button{min-width:44px;padding:0 10px;background:transparent;color:var(--ink);border:1.5px solid var(--line)}
-.err{color:var(--red);font-weight:600;padding:16px;margin:0}
-.spin{width:18px;height:18px;border:2.5px solid var(--line);border-top-color:var(--red);border-radius:50%;animation:s 0.8s linear infinite}
+.adj button{min-width:44px;min-height:40px;padding:0 10px;background:var(--soft);color:var(--ink);border-radius:10px}
+.adj button:hover{background:var(--blue);color:#fff}
+.err{color:var(--coral);font-weight:600;padding:16px 18px;margin:0}
+.spin{width:20px;height:20px;border:3px solid var(--line);border-top-color:var(--blue);border-radius:50%;animation:s .8s linear infinite}
 @keyframes s{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.spin{animation:none}#bar i{transition:none}}
-#saveHint{display:none}
-.howto{margin-top:32px;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:2px;background:var(--line);border:1.5px solid var(--line)}
-.howto div{background:var(--bg);padding:16px}
-.howto b{display:block;font-family:"Inter Tight",sans-serif;font-size:18px;margin-bottom:4px}
-.howto p{margin:0;font-size:14px;color:var(--muted)}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}#bar i,#drop{transition:none}}
+footer{background:var(--ink);color:var(--bg);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:8px 24px;padding-block:22px}
+footer p{margin:0;opacity:.85}
 </style>
 </head>
 <body>
-<header><div class="wrap">
-<h1>Ảnh thẻ tự động</h1>
-<p>Tách nền, ghép <b>nền trắng</b>, căn <b>mặt và vai</b> rồi cắt đúng cỡ <b>3x4 · 4x6</b>. Ảnh được xử lý ngay trên máy bạn, không tải lên đâu cả.</p>
+<header class="hero"><div class="wrap">
+<nav><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="2" width="22" height="24" rx="5" fill="#fff"/><circle cx="14" cy="11" r="4.5" fill="#1f5eff"/><path d="M6.5 26c.8-5.5 3.8-8 7.5-8s6.7 2.5 7.5 8z" fill="#1f5eff"/></svg>Ảnh thẻ tự động<span>Miễn phí · không cần cài đặt</span></nav>
+<div>
+  <h1>Ảnh thẻ chuẩn từ ảnh chân dung bất kỳ</h1>
+  <p class="lead">Tự tách nền, đặt lên nền trắng, căn mặt và vai, cắt đúng 3x4 hay 4x6 và làm mịn da. Ảnh được xử lý ngay trên máy bạn, không gửi lên máy chủ.</p>
+  <div id="drop" tabindex="0" role="button" aria-label="Chọn ảnh">
+    <h2>Thả ảnh vào đây</h2>
+    <p>Một ảnh, nhiều ảnh hay cả thư mục hàng trăm ảnh. Nên chụp thẳng mặt, thấy rõ hai vai.</p>
+    <div class="row">
+      <button id="pick" type="button" class="red">Chọn ảnh</button>
+      <button id="pickDir" type="button" class="ghost">Chọn cả thư mục</button>
+      <button id="sample" type="button" class="ghost">Thử ảnh mẫu</button>
+    </div>
+    <div id="status"><span id="stTxt">Đang tải bộ nhận diện…</span><div id="bar"><i></i></div></div>
+  </div>
+  <input type="file" id="file" accept="image/*" multiple hidden>
+  <input type="file" id="folder" webkitdirectory multiple hidden>
+</div>
+<svg class="art" viewBox="0 0 600 440" role="img" aria-label="Ảnh chụp ngoài trời được biến thành ảnh thẻ nền trắng cỡ 3x4">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd27a"/><stop offset="1" stop-color="#7cc98a"/></linearGradient>
+    <clipPath id="c1"><rect x="0" y="0" width="200" height="250"/></clipPath>
+    <clipPath id="c2"><rect x="0" y="0" width="240" height="320"/></clipPath>
+    <g id="p">
+      <path d="M10 330C18 262 60 244 120 238C180 244 222 262 230 330Z" fill="#1d2a52"/>
+      <path d="M120 238C150 242 176 250 196 264L230 330H120Z" fill="#16203f"/>
+      <path d="M96 236L120 272L144 236Z" fill="#fff"/>
+      <rect x="101" y="186" width="38" height="58" rx="16" fill="#d79c78"/>
+      <ellipse cx="72" cy="146" rx="9" ry="14" fill="#e4a985"/><ellipse cx="168" cy="146" rx="9" ry="14" fill="#e4a985"/>
+      <ellipse cx="120" cy="140" rx="48" ry="60" fill="#efb995"/>
+      <path d="M70 140C66 94 90 70 120 70S174 94 170 140C162 112 146 100 120 100S78 112 70 140Z" fill="#2b1d18"/>
+      <ellipse cx="102" cy="146" rx="5" ry="6" fill="#2b1d18"/><ellipse cx="138" cy="146" rx="5" ry="6" fill="#2b1d18"/>
+      <path d="M92 132q10-6 20 0M128 132q10-6 20 0" stroke="#2b1d18" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <path d="M108 174q12 9 24 0" stroke="#b5563f" stroke-width="4" fill="none" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <ellipse cx="320" cy="412" rx="240" ry="14" fill="#0a1a6033"/>
+  <g transform="translate(24 70) rotate(-7)">
+    <rect x="-10" y="-10" width="220" height="290" rx="6" fill="#fff"/>
+    <g clip-path="url(#c1)">
+      <rect width="200" height="250" fill="url(#sky)"/>
+      <circle cx="30" cy="160" r="46" fill="#4fa565"/><circle cx="180" cy="150" r="56" fill="#3f9257"/><circle cx="120" cy="190" r="40" fill="#5fb873"/>
+      <rect y="210" width="200" height="40" fill="#c9a26b"/>
+      <use href="#p" transform="translate(-4 12) scale(.86)"/>
+    </g>
+    <text x="100" y="268" text-anchor="middle" font-size="13" font-family="Be Vietnam Pro,sans-serif" fill="#56607a">Ảnh gốc</text>
+  </g>
+  <g transform="translate(236 128)"><path d="M0 0h36" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M26-12l14 12-14 12" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g transform="translate(290 46)">
+    <rect x="-14" y="-14" width="268" height="348" rx="10" fill="#fff" opacity=".18"/>
+    <rect width="240" height="320" fill="#fff"/>
+    <g clip-path="url(#c2)"><use href="#p" transform="translate(0 4) scale(1.0 .99)"/></g>
+    <path d="M0 72h240M0 204h240" stroke="#ff5b3a" stroke-width="2" stroke-dasharray="6 6"/>
+    <path d="M246 0h10M246 320h10M0 326v10M240 326v10" stroke="#fff" stroke-width="2"/>
+    <g font-family="Be Vietnam Pro,sans-serif" font-weight="700" font-size="14">
+      <rect x="88" y="338" width="64" height="26" rx="13" fill="#ff5b3a"/><text x="120" y="356" text-anchor="middle" fill="#fff">3 cm</text>
+      <rect x="252" y="147" width="50" height="26" rx="13" fill="#fff"/><text x="277" y="165" text-anchor="middle" fill="#1f5eff">4 cm</text>
+      <rect x="160" y="124" width="72" height="26" rx="13" fill="#ff5b3a"/><text x="196" y="142" text-anchor="middle" fill="#fff">đầu 60%</text>
+    </g>
+  </g>
+</svg>
 </div></header>
 
 <main class="wrap">
 <aside>
+  <h2>Tuỳ chọn</h2>
   <section>
-    <h2>Kích thước (cm)</h2>
+    <h3>Kích thước (cm)</h3>
     <div class="opts" id="sizes"></div>
   </section>
   <section>
-    <h2>Độ phân giải</h2>
-    <div class="opts" id="dpis">
-      <label class="chip"><input type="radio" name="dpi" value="600" checked>600 DPI · nét cao</label>
-      <label class="chip"><input type="radio" name="dpi" value="300">300 DPI</label>
-    </div>
-    <div class="opts" style="margin-top:8px"><label class="chip"><input type="checkbox" id="sharp" checked>Tăng nét nhẹ</label></div>
-    <p class="small">600 DPI: ảnh 3x4 = 709×945 px, 4x6 = 945×1417 px. Cần ảnh gốc đủ nét.</p>
+    <h3>Màu nền</h3>
+    <div class="opts" id="bgs"></div>
   </section>
   <section>
-    <h2>Làm đẹp da</h2>
+    <h3>Làm đẹp da</h3>
     <div class="range"><input type="range" id="beauty" min="0" max="100" step="10" value="40" aria-label="Làm đẹp da"><output id="beautyOut">40%</output></div>
     <p class="small">Mịn và sáng da nhẹ, giữ nguyên mắt, lông mày, môi. Kéo về 0 để tắt.</p>
   </section>
   <section>
-    <h2>Màu nền</h2>
-    <div class="opts" id="bgs"></div>
-  </section>
-  <section>
-    <h2>Cỡ đầu trong khung</h2>
+    <h3>Cỡ đầu trong khung</h3>
     <div class="range"><input type="range" id="headAdj" min="-10" max="10" step="1" value="0" aria-label="Cỡ đầu"><output id="headOut">Chuẩn</output></div>
-    <p class="small">Kéo sang phải để đầu to hơn, sang trái để thấy nhiều vai hơn.</p>
+    <p class="small">Sang phải: đầu to hơn. Sang trái: thấy nhiều vai hơn.</p>
   </section>
   <section>
-    <h2>Trang in</h2>
+    <h3>Độ nét</h3>
+    <div class="opts" id="dpis">
+      <label class="chip"><input type="radio" name="dpi" value="600" checked>600 DPI</label>
+      <label class="chip"><input type="radio" name="dpi" value="300">300 DPI</label>
+      <label class="chip"><input type="checkbox" id="sharp" checked>Tăng nét nhẹ</label>
+    </div>
+    <p class="small">600 DPI: ảnh 3x4 = 709×945 px, 4x6 = 945×1417 px.</p>
+  </section>
+  <section>
+    <h3>Trang in</h3>
     <div class="opts"><label class="chip"><input type="checkbox" id="sheet">Thêm trang 10x15 cm</label></div>
-    <p class="small">Xếp nhiều ảnh lên một tờ 10x15 để in ở tiệm ảnh.</p>
+    <p class="small">Xếp nhiều ảnh lên một tờ 10x15 để mang ra tiệm in.</p>
   </section>
 </aside>
 
-<section>
-  <div id="drop" tabindex="0" role="button" aria-label="Chọn ảnh">
-    <div>
-      <h2>Thả ảnh chân dung vào đây</h2>
-      <p>Chọn được nhiều ảnh hoặc cả thư mục (hàng trăm ảnh). Nên chụp thẳng mặt, thấy rõ hai vai.</p>
-      <div class="row">
-        <button id="pick" type="button" class="red">Chọn ảnh</button>
-        <button id="pickDir" type="button" class="ghost">Chọn cả thư mục</button>
-        <button id="sample" type="button" class="ghost">Thử ảnh mẫu</button>
-      </div>
-    </div>
+<section id="results">
+  <div id="empty">
+    <div><span class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4-7 8-7s7 2.5 8 7"/><path d="M2 2l3 3M22 2l-3 3"/></svg></span><b>Tách nền</b><p>Nhận ra người, tóc và quần áo, rồi thay nền bằng màu bạn chọn.</p></div>
+    <div><span class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg></span><b>Căn mặt và vai</b><p>Tìm mắt, cằm, đỉnh tóc và vai; tự xoay thẳng nếu đầu nghiêng.</p></div>
+    <div><span class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 2v16h16"/><path d="M2 6h16v16"/></svg></span><b>Cắt đúng cỡ</b><p>Đầu chiếm khoảng 55–60% chiều cao, có khoảng trống trên đầu.</p></div>
+    <div><span class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/></svg></span><b>Đẹp và nét</b><p>Làm mịn da nhẹ, giữ độ nét gốc, xuất 600 DPI sẵn sàng in.</p></div>
   </div>
-  <input type="file" id="file" accept="image/*" multiple hidden>
-  <input type="file" id="folder" webkitdirectory multiple hidden>
-  <div id="status"><span id="stTxt">Đang tải bộ nhận diện…</span><div id="bar"><i></i></div></div>
 
   <div id="toolbar">
     <button id="dlAll" type="button" class="red">Tải tất cả (.zip)</button>
@@ -144,16 +239,14 @@ button:disabled{opacity:.45;cursor:default}
     <p class="small" id="saveHint">Để lưu ảnh: nhấn giữ ảnh (điện thoại) hoặc chuột phải → Lưu ảnh.</p>
   </div>
   <div id="list"></div>
-
-  <div class="howto">
-    <div><b>1. Tách nền</b><p>Nhận diện người, tóc, quần áo và thay nền bằng màu bạn chọn.</p></div>
-    <div><b>2. Căn mặt</b><p>Tìm cằm, mắt và đỉnh tóc; tự xoay thẳng nếu đầu nghiêng.</p></div>
-    <div><b>3. Cắt chuẩn</b><p>Đầu chiếm khoảng 55–60% chiều cao ảnh, mặt ở giữa, có khoảng trống trên đầu.</p></div>
-    <div><b>4. Giữ độ nét</b><p>Lấy điểm ảnh từ ảnh gốc, chỉ co giãn một lần; xuất 600 DPI (hoặc 300 DPI) sẵn sàng in.</p></div>
-  </div>
 </section>
 </main>
 
+<footer><div class="wrap">
+<p>Ảnh của bạn không rời khỏi máy: mọi bước tách nền, căn mặt, làm đẹp đều chạy trong trình duyệt.</p>
+<p>Hỗ trợ JPG, PNG, WEBP.</p>
+</div></footer>
+<script>{const l=document.getElementById('list');new MutationObserver(()=>document.body.classList.toggle('has',l.children.length>0)).observe(l,{childList:true})}</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script type="module">
 import {FaceLandmarker, ImageSegmenter} from './vision_bundle.js';
