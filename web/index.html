@@ -90,6 +90,15 @@ button:disabled{opacity:.45;cursor:default}
     <div class="opts" id="sizes"></div>
   </section>
   <section>
+    <h2>Độ phân giải</h2>
+    <div class="opts" id="dpis">
+      <label class="chip"><input type="radio" name="dpi" value="600" checked>600 DPI · nét cao</label>
+      <label class="chip"><input type="radio" name="dpi" value="300">300 DPI</label>
+    </div>
+    <div class="opts" style="margin-top:8px"><label class="chip"><input type="checkbox" id="sharp" checked>Tăng nét nhẹ</label></div>
+    <p class="small">600 DPI: ảnh 3x4 = 709×945 px, 4x6 = 945×1417 px. Cần ảnh gốc đủ nét.</p>
+  </section>
+  <section>
     <h2>Màu nền</h2>
     <div class="opts" id="bgs"></div>
   </section>
@@ -130,7 +139,7 @@ button:disabled{opacity:.45;cursor:default}
     <div><b>1. Tách nền</b><p>Nhận diện người, tóc, quần áo và thay nền bằng màu bạn chọn.</p></div>
     <div><b>2. Căn mặt</b><p>Tìm cằm, mắt và đỉnh tóc; tự xoay thẳng nếu đầu nghiêng.</p></div>
     <div><b>3. Cắt chuẩn</b><p>Đầu chiếm khoảng 55–60% chiều cao ảnh, mặt ở giữa, có khoảng trống trên đầu.</p></div>
-    <div><b>4. Xuất 300 DPI</b><p>3x4 = 354×472 px, 4x6 = 472×709 px, sẵn sàng in.</p></div>
+    <div><b>4. Giữ độ nét</b><p>Lấy điểm ảnh từ ảnh gốc, chỉ co giãn một lần; xuất 600 DPI (hoặc 300 DPI) sẵn sàng in.</p></div>
   </div>
 </section>
 </main>
@@ -139,7 +148,6 @@ button:disabled{opacity:.45;cursor:default}
 <script type="module">
 import {FaceLandmarker, ImageSegmenter} from './vision_bundle.js';
 
-const DPI = 300;
 const SPECS = [
   {id:'2x3', w:20, h:30, head:.58, top:.09},
   {id:'3x4', w:30, h:40, head:.58, top:.09, on:true},
@@ -292,20 +300,32 @@ async function analyse(file) {
   const headH0 = chin - (fore - .45*faceH);
 
   // Vùng làm việc (ROI) quanh đầu-vai trong hệ đã xoay thẳng
-  const roiX = faceCx - 1.15*headH0, roiY = fore - .45*faceH - .55*headH0;
   const roiW = 2.3*headH0, roiH = 3.0*headH0;
-  const rs = Math.min(1200, Math.max(roiH, 800)) / roiH;
+  // Giữ độ phân giải gốc (không phóng to), chỉ thu nhỏ nếu ảnh quá lớn
+  const rs = Math.min(1, 2600/roiH);
+  // Làm tròn gốc ROI để không dịch lệch nửa điểm ảnh (gây nhoè)
+  const roiX = Math.round((faceCx - 1.15*headH0)*rs)/rs, roiY = Math.round((fore - .45*faceH - .55*headH0)*rs)/rs;
   const w = Math.round(roiW*rs), h = Math.round(roiH*rs);
   const xf = ctx => { ctx.setTransform(1,0,0,1,0,0); ctx.scale(rs,rs); ctx.translate(-roiX,-roiY); ctx.translate(c.x,c.y); ctx.rotate(-roll); ctx.translate(-c.x,-c.y); };
   const rc = canvas(w,h), rctx = rc.getContext('2d');
   rctx.fillStyle = '#808080'; rctx.fillRect(0,0,w,h);
-  xf(rctx); rctx.imageSmoothingQuality = 'high'; rctx.drawImage(bmp,0,0);
+  rctx.imageSmoothingQuality = 'high';
+  let src = bmp;
+  if (rs < .999) { try { src = await createImageBitmap(bmp, {resizeWidth: Math.round(W*rs), resizeHeight: Math.round(H*rs), resizeQuality:'high'}); } catch {} }
+  const f = src.width / W;
+  if (!roll && Math.abs(f - rs) < 1e-3) {
+    rctx.drawImage(src, Math.round(-roiX*rs), Math.round(-roiY*rs));   // không xoay: chép thẳng, không nội suy
+  } else {
+    rctx.setTransform(1,0,0,1,0,0); rctx.scale(rs/f, rs/f); rctx.translate(-roiX*f, -roiY*f);
+    rctx.translate(c.x*f, c.y*f); rctx.rotate(-roll); rctx.translate(-c.x*f, -c.y*f); rctx.drawImage(src, 0, 0);
+  }
+  if (src !== bmp) src.close();
   const vc = canvas(w,h), vctx = vc.getContext('2d', {willReadFrequently:true});
   xf(vctx); vctx.fillStyle = '#fff'; vctx.fillRect(0,0,W,H);
   bmp.close();
 
-  // Tách nền: chạy trên bản thu nhỏ (cạnh dài ~640px) cho nhanh, rồi phóng mặt nạ lên
-  const k = Math.min(1, 640/Math.max(w,h));
+  // Tách nền: chạy trên bản thu nhỏ (cạnh dài ~1024px) cho nhanh, rồi phóng mặt nạ lên
+  const k = Math.min(1, 1024/Math.max(w,h));
   const ws = Math.round(w*k), hs = Math.round(h*k);
   const rs2 = canvas(ws,hs), sctx = rs2.getContext('2d', {willReadFrequently:true});
   sctx.imageSmoothingQuality = 'high'; sctx.drawImage(rc,0,0,ws,hs);
@@ -324,7 +344,7 @@ async function analyse(file) {
   for (let i=0; i<ws*hs; i++) gray[i] = (.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2])/255;
   const q = guided(gray, aS, ws, hs, Math.max(2, Math.round(ws/180)), 2e-3);
   for (let i=0; i<ws*hs; i++) {
-    let a = (q[i]-.12)/.76; a = a<0?0:a>1?1:a;
+    let a = (q[i]-.18)/.64; a = a<0?0:a>1?1:a;
     a *= validS[i*4+3]/255;
     aS[i] = a; d[i*4] = d[i*4+1] = d[i*4+2] = 0; d[i*4+3] = Math.round(a*255);
   }
@@ -363,6 +383,7 @@ async function analyse(file) {
 }
 
 // ---------- dựng ảnh đầu ra ----------
+let DPI = 600;
 function setDpi(buf) {
   const b = new Uint8Array(buf);
   if (b[2]===0xFF && b[3]===0xE0 && b[6]===0x4A && b[7]===0x46) { b[13]=1; b[14]=DPI>>8; b[15]=DPI&255; b[16]=DPI>>8; b[17]=DPI&255; }
@@ -370,7 +391,21 @@ function setDpi(buf) {
 }
 const toJpeg = cv => new Promise(res => cv.toBlob(async bl => res(new Blob([setDpi(await bl.arrayBuffer())], {type:'image/jpeg'})), 'image/jpeg', .95));
 
-function render(a, spec, opt, adj) {
+// Làm nét nhẹ (unsharp mask 3x3) để bù độ mềm khi thu nhỏ
+function sharpen(ctx, w, h, amt) {
+  const im = ctx.getImageData(0,0,w,h), d = im.data, o = new Uint8ClampedArray(d);
+  for (let y=1; y<h-1; y++) for (let x=1; x<w-1; x++) {
+    const i = (y*w+x)*4;
+    for (let c=0; c<3; c++) {
+      const j = i+c;
+      const b = (4*o[j] + 2*(o[j-4]+o[j+4]+o[j-w*4]+o[j+w*4]) + o[j-w*4-4]+o[j-w*4+4]+o[j+w*4-4]+o[j+w*4+4]) / 16;
+      d[j] = o[j] + amt*(o[j]-b);
+    }
+  }
+  ctx.putImageData(im,0,0);
+}
+async function render(a, spec, opt, adj) {
+  const DPI = opt.dpi;
   const outW = Math.round(spec.w/25.4*DPI), outH = Math.round(spec.h/25.4*DPI);
   const warns = [];
   const headH = a.chin - a.top;
@@ -387,13 +422,20 @@ function render(a, spec, opt, adj) {
   const cropBottom = cropTop + outH/s;
   if (a.shoulderY == null) warns.push('Không thấy rõ vai trong ảnh.');
   else if (a.shoulderY > cropBottom) warns.push('Vai nằm ngoài khung. Kéo "Cỡ đầu" sang trái để thấy vai.');
-  const up = s / a.rs;
-  if (up > 1.6) warns.push(`Ảnh gốc độ phân giải thấp (phóng to ×${up.toFixed(1)}), in ra có thể mờ.`);
-  const cv = canvas(outW, outH), ctx = cv.getContext('2d');
+  const up = s * a.rs;  // điểm ảnh đầu ra trên mỗi điểm ảnh gốc
+  if (up > 1.15) warns.push(`Ảnh gốc không đủ điểm ảnh cho ${DPI} DPI (phải phóng to ×${up.toFixed(1)}) nên sẽ kém nét${DPI > 300 ? '. Thử chọn 300 DPI' : ''}.`);
+  const cv = canvas(outW, outH), ctx = cv.getContext('2d', {willReadFrequently:true});
   ctx.fillStyle = `rgb(${opt.bg})`; ctx.fillRect(0,0,outW,outH);
   ctx.imageSmoothingQuality = 'high';
-  ctx.setTransform(s,0,0,s,-cropLeft*s,-cropTop*s);
-  ctx.drawImage(a.cut, 0, 0);
+  // Cắt + đổi cỡ một lần bằng bộ lọc chất lượng cao của trình duyệt
+  const sx = Math.round(cropLeft), sy = Math.round(cropTop);
+  let done = false;
+  try {
+    const bm = await createImageBitmap(a.cut, sx, sy, Math.round(outW/s), Math.round(outH/s), {resizeWidth: outW, resizeHeight: outH, resizeQuality:'high'});
+    ctx.drawImage(bm, 0, 0); bm.close(); done = true;
+  } catch {}
+  if (!done) { ctx.setTransform(s,0,0,s,-sx*s,-sy*s); ctx.drawImage(a.cut, 0, 0); ctx.setTransform(1,0,0,1,0,0); }
+  if (opt.sharp && up < 1) sharpen(ctx, outW, outH, .45);
   return {cv, warns, outW, outH};
 }
 
@@ -416,6 +458,8 @@ const opts = () => ({
   bg: BGS.find(b => b.id === document.querySelector('#bgs input:checked').value).c,
   headAdj: +$('#headAdj').value,
   sheet: $('#sheet').checked,
+  dpi: DPI = +document.querySelector('#dpis input:checked').value,
+  sharp: $('#sharp').checked,
 });
 
 function addFiles(files) {
@@ -458,7 +502,7 @@ async function draw(it) {
   const warns = new Set(); const figs = [];
   if (it.a.deg) warns.add(`Đã xoay thẳng đầu ${it.a.deg>0?'+':''}${it.a.deg.toFixed(1)}°.`);
   for (const spec of o.sizes) {
-    const r = render(it.a, spec, o, it.adj);
+    const r = await render(it.a, spec, o, it.adj);
     r.warns.forEach(w => warns.add(w));
     const blob = await toJpeg(r.cv); const url = URL.createObjectURL(blob); it.urls.push(url);
     const fname = `${it.name}_${spec.id}.jpg`;
