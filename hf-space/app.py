@@ -93,7 +93,7 @@ def process_job(jid: str) -> None:
     st = read_status(jid)
     o = st["options"]
     opt = Options(sizes=o["sizes"], dpi=o["dpi"], bg=tuple(o["bg"]), head_adj=o["head_adj"],
-                  beauty=o["beauty"], sharpen=o["sharpen"], sheet=o["sheet"])
+                  beauty=o["beauty"], bright=o.get("bright", 30), sharpen=o["sharpen"], sheet=o["sheet"])
     if o["model"] not in _procs:
         write_status(jid, state="loading")
         _procs[o["model"]] = Processor(o["model"])
@@ -177,7 +177,7 @@ threading.Thread(target=worker, daemon=True).start()
 # --------------------------------------------------------------------------- #
 # Giao diện
 # --------------------------------------------------------------------------- #
-def submit(files, sizes, dpi, bg, head_adj, beauty, sharpen, sheet, model, request: gr.Request):
+def submit(files, sizes, dpi, bg, head_adj, beauty, bright, sharpen, sheet, model, request: gr.Request):
     if not files:
         raise gr.Error("Hãy chọn ảnh hoặc tệp .zip trước.")
     if not sizes:
@@ -193,7 +193,7 @@ def submit(files, sizes, dpi, bg, head_adj, beauty, sharpen, sheet, model, reque
         shutil.rmtree(d, ignore_errors=True)
         raise gr.Error("Không tìm thấy ảnh nào (jpg, png, webp, heic, bmp, tif hoặc .zip chứa ảnh).")
     opts = {"sizes": list(sizes), "dpi": int(dpi), "bg": list(BGS[bg]), "head_adj": int(head_adj),
-            "beauty": int(beauty), "sharpen": bool(sharpen), "sheet": bool(sheet), "model": MODELS[model]}
+            "beauty": int(beauty), "bright": int(bright), "sharpen": bool(sharpen), "sheet": bool(sheet), "model": MODELS[model]}
     write_status(jid, state="queued", total=total, created=time.time(), options=opts)
     _q.put(jid)
     h = request.headers if request else {}
@@ -267,6 +267,7 @@ with gr.Blocks(title="Ảnh thẻ tự động") as demo:
                     dpi = gr.Radio(["600", "300"], value="600", label="Độ phân giải (DPI)")
                     bg = gr.Radio(list(BGS), value="Trắng", label="Màu nền")
                     beauty = gr.Slider(0, 100, value=40, step=10, label="Làm đẹp da (%) — 0 là tắt")
+                    bright = gr.Slider(0, 100, value=30, step=10, label="Tăng sáng (%) — 0 là tắt")
                     head = gr.Slider(-10, 10, value=0, step=1, label="Cỡ đầu (âm: thấy nhiều vai hơn, dương: đầu to hơn)")
                     with gr.Row():
                         sharpen = gr.Checkbox(value=True, label="Tăng nét nhẹ")
@@ -282,7 +283,7 @@ with gr.Blocks(title="Ảnh thẻ tự động") as demo:
             gallery = gr.Gallery(label="Xem trước (tối đa 40 ảnh đầu)", columns=5, height="auto")
             timer = gr.Timer(10)
 
-    go.click(submit, [files, sizes, dpi, bg, head, beauty, sharpen, sheet, model], [sent, jid, tabs]) \
+    go.click(submit, [files, sizes, dpi, bg, head, beauty, bright, sharpen, sheet, model], [sent, jid, tabs]) \
       .then(status_view, jid, [status, out_zip, gallery])
     check.click(status_view, jid, [status, out_zip, gallery])
     jid.submit(status_view, jid, [status, out_zip, gallery])

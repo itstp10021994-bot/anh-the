@@ -89,6 +89,7 @@ class Options:
     sharpen: bool = True
     straighten: bool = True
     sheet: bool = False
+    bright: int = 30  # 0..100, tăng sáng người (nền giữ nguyên)
 
 
 # --------------------------------------------------------------------------- #
@@ -359,6 +360,16 @@ def beautify(img: np.ndarray, m: np.ndarray, strength: float) -> np.ndarray:
     return out
 
 
+def brighten(rgb: np.ndarray, skin: np.ndarray | None, b: float) -> np.ndarray:
+    """Đường cong gamma nâng vùng tối/trung tính, giữ điểm trắng; da được nâng mạnh hơn."""
+    f = rgb.astype(np.float32)
+    y = (f @ np.array([0.299, 0.587, 0.114], np.float32)) / 255 + 1e-4
+    k = 0.45 * b if skin is None else (0.45 + 0.35 * skin) * b
+    gain = y ** (1 / (1 + k)) / y  # chỉ đổi độ sáng, giữ nguyên màu (không bị nhợt)
+    out = f * gain[..., None]
+    return np.clip(out + 0.5, 0, 255).astype(np.uint8)
+
+
 def sharpen(img: np.ndarray, amount: np.ndarray | float) -> np.ndarray:
     f = img.astype(np.float32)
     blur = cv2.GaussianBlur(f, (3, 3), 0)
@@ -398,13 +409,15 @@ def render(a: Analysis, spec: PhotoSpec, opt: Options, adj=(0, 0, 0)) -> tuple[I
     x1, y1 = x0 + max(1, round(out_w / s)), y0 + max(1, round(out_h / s))
     rgb = resize_hq(crop_pad(a.roi, x0, y0, x1, y1, 128), out_w, out_h)
     al = resize_hq(crop_pad(a.alpha, x0, y0, x1, y1, 0), out_w, out_h).clip(0, 1)[..., None]
+    st, br = opt.beauty / 100, opt.bright / 100
+    skin = None
+    if st > 0 or br > 0:
+        skin = resize_hq(crop_pad(a.skin, x0, y0, x1, y1, 0), out_w, out_h).clip(0, 1)
+    if br > 0:
+        rgb = brighten(rgb, skin, br)
     bg = np.array(opt.bg, np.float32)[None, None]
     img = np.clip(rgb.astype(np.float32) * al + bg * (1 - al) + 0.5, 0, 255).astype(np.uint8)
-
-    st = opt.beauty / 100
-    skin = None
     if st > 0:
-        skin = resize_hq(crop_pad(a.skin, x0, y0, x1, y1, 0), out_w, out_h).clip(0, 1)
         img = beautify(img, skin, st)
     if opt.sharpen and up < 1:
         img = sharpen(img, 0.45 * (1 - skin * st) if skin is not None else 0.45)
@@ -512,6 +525,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dpi", type=int, default=600, choices=[300, 600])
     ap.add_argument("--head-adj", type=int, default=0, help="-10..10: đầu nhỏ/to hơn, mỗi bước 2%%")
     ap.add_argument("--beauty", type=int, default=40, help="làm đẹp da 0..100 (0 = tắt)")
+    ap.add_argument("--bright", type=int, default=30, help="tăng sáng người 0..100 (0 = tắt)")
     ap.add_argument("--no-sharpen", action="store_true")
     ap.add_argument("--bg", type=parse_color, default=(255, 255, 255))
     ap.add_argument("--model", default="u2net_human_seg",
@@ -527,7 +541,7 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = Path(args.output)
     out_dir.mkdir(parents=True, exist_ok=True)
     opt = Options(args.size, args.dpi, args.bg, args.head_adj, args.beauty, not args.no_sharpen,
-                  not args.no_straighten, args.sheet)
+                  not args.no_straighten, args.sheet, args.bright)
     print(f"Khởi tạo model ({args.model}) ...", flush=True)
     proc = Processor(args.model)
     ok = fail = 0

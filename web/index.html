@@ -216,6 +216,11 @@ footer b{font-weight:700}
     <p class="small">Mịn và sáng da nhẹ, giữ nguyên mắt, lông mày, môi. Kéo về 0 để tắt.</p>
   </section>
   <section>
+    <h3>Tăng sáng</h3>
+    <div class="range"><input type="range" id="bright" min="0" max="100" step="10" value="30" aria-label="Tăng sáng"><output id="brightOut">30%</output></div>
+    <p class="small">Làm sáng khuôn mặt và người (vùng tối được nâng nhiều hơn), nền giữ nguyên. Kéo về 0 để tắt.</p>
+  </section>
+  <section>
     <h3>Cỡ đầu trong khung</h3>
     <div class="range"><input type="range" id="headAdj" min="-10" max="10" step="1" value="0" aria-label="Cỡ đầu"><output id="headOut">Chuẩn</output></div>
     <p class="small">Sang phải: đầu to hơn. Sang trái: thấy nhiều vai hơn.</p>
@@ -556,6 +561,20 @@ function beautify(ctx, w, h, m, str) {
   }
   ctx.putImageData(im, x0, y0);
 }
+// Tăng sáng: đường cong gamma nâng vùng tối và trung tính, giữ điểm trắng, mạnh hơn trên da
+function brighten(ctx, w, h, skin, b) {
+  const im = ctx.getImageData(0,0,w,h), d = im.data;
+  // bảng hệ số theo độ sáng (0..255) cho người (G0) và da (G1): chỉ đổi độ sáng, giữ nguyên màu
+  const tab = (k) => { const t = new Float32Array(256); for (let v=0; v<256; v++) { const y = v/255 + 1e-4; t[v] = Math.pow(y, 1/(1+k))/y; } return t; };
+  const G0 = tab(.45*b), G1 = tab(.8*b);
+  for (let i=0, n=w*h; i<n; i++) {
+    if (!d[i*4+3]) continue;
+    const j = i*4, Y = Math.round(.299*d[j] + .587*d[j+1] + .114*d[j+2]), t = skin ? skin[i] : 0;
+    const g = G0[Y] + t*(G1[Y]-G0[Y]);
+    d[j] *= g; d[j+1] *= g; d[j+2] *= g;
+  }
+  ctx.putImageData(im,0,0);
+}
 function sharpen(ctx, w, h, amt, skin, str) {
   const im = ctx.getImageData(0,0,w,h), d = im.data, o = new Uint8ClampedArray(d);
   for (let y=1; y<h-1; y++) for (let x=1; x<w-1; x++) {
@@ -593,21 +612,26 @@ async function render(a, spec, opt, adj) {
   ctx.imageSmoothingQuality = 'high';
   // Cắt + đổi cỡ một lần bằng bộ lọc chất lượng cao của trình duyệt
   const sx = Math.round(cropLeft), sy = Math.round(cropTop);
+  // Người được vẽ lên một lớp trong suốt riêng để tăng sáng không làm đổi màu nền
+  const pc = canvas(outW, outH), px = pc.getContext('2d', {willReadFrequently:true});
+  px.imageSmoothingQuality = 'high';
   let done = false;
   try {
     const bm = await createImageBitmap(a.cut, sx, sy, Math.round(outW/s), Math.round(outH/s), {resizeWidth: outW, resizeHeight: outH, resizeQuality:'high'});
-    ctx.drawImage(bm, 0, 0); bm.close(); done = true;
+    px.drawImage(bm, 0, 0); bm.close(); done = true;
   } catch {}
-  if (!done) { ctx.setTransform(s,0,0,s,-sx*s,-sy*s); ctx.drawImage(a.cut, 0, 0); ctx.setTransform(1,0,0,1,0,0); }
+  if (!done) { px.setTransform(s,0,0,s,-sx*s,-sy*s); px.drawImage(a.cut, 0, 0); px.setTransform(1,0,0,1,0,0); }
   // Mặt nạ da ở kích thước đầu ra
   let skinM = null;
-  if (opt.beauty > 0) {
+  if (opt.beauty > 0 || opt.bright > 0) {
     const mk = canvas(outW, outH), mx = mk.getContext('2d', {willReadFrequently:true});
     mx.imageSmoothingQuality = 'high'; mx.setTransform(s,0,0,s,-sx*s,-sy*s); mx.drawImage(a.skin, 0, 0, a.w, a.h);
     const md = mx.getImageData(0,0,outW,outH).data; skinM = new Float32Array(outW*outH);
     for (let i=0; i<outW*outH; i++) skinM[i] = md[i*4+3]/255;
-    beautify(ctx, outW, outH, skinM, opt.beauty/100);
   }
+  if (opt.bright > 0) brighten(px, outW, outH, skinM, opt.bright/100);
+  ctx.drawImage(pc, 0, 0);
+  if (opt.beauty > 0) beautify(ctx, outW, outH, skinM, opt.beauty/100);
   if (opt.sharp && up < 1) sharpen(ctx, outW, outH, .45, skinM, opt.beauty/100);
   return {cv, warns, outW, outH};
 }
@@ -636,6 +660,7 @@ const opts = () => ({
   dpi: DPI = +document.querySelector('#dpis input:checked').value,
   sharp: $('#sharp').checked,
   beauty: +$('#beauty').value,
+  bright: +$('#bright').value,
 });
 
 function addFiles(files) {
@@ -746,6 +771,7 @@ const redrawAll = () => { clearTimeout(redrawT); redrawT = setTimeout(() => {
 }, 250); };
 $('aside').addEventListener('change', redrawAll);
 $('#beauty').addEventListener('input', e => { $('#beautyOut').textContent = e.target.value + '%'; redrawAll(); });
+$('#bright').addEventListener('input', e => { $('#brightOut').textContent = e.target.value + '%'; redrawAll(); });
 $('#headAdj').addEventListener('input', e => { const v = +e.target.value; $('#headOut').textContent = v ? (v>0?'+':'')+v*2+'%' : 'Chuẩn'; redrawAll(); });
 
 const fileIn = $('#file');

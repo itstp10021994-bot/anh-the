@@ -84,7 +84,7 @@ Thư mục `hf-space/` là app Gradio (dùng `anh_the.py`): tải lên nhiều �
 Dòng lệnh (bản Python đã có làm đẹp da, 600 DPI, giữ độ nét như bản web):
 
 ```bash
-python anh_the.py anh_goc/ -o ket_qua/ -s 3x4 4x6 --dpi 600 --beauty 40
+python anh_the.py anh_goc/ -o ket_qua/ -s 3x4 4x6 --dpi 600 --beauty 40 --bright 30
 ```
 
 ## Bản Kaggle Notebook (miễn phí, chạy nền, không cần mở trang)
